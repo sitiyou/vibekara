@@ -3,8 +3,9 @@
 
 import argparse
 import colorsys
-import math
 import sys
+from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 from struct import pack
 
@@ -65,7 +66,7 @@ def note_palette(tonic: int, steps: tuple[int, ...]) -> list[str]:
     return palette
 
 
-def build_hook(lyrics: str, notes: list[Note], fps: int, offset_ms: int) -> str:
+def build_hook(lyrics: str, notes: list[Note], fps: float, offset_ms: int) -> str:
     if not notes:
         raise ValueError("The MIDI file contains no notes")
     notes = sorted(notes, key=lambda n: n.start)
@@ -91,26 +92,32 @@ def build_hook(lyrics: str, notes: list[Note], fps: int, offset_ms: int) -> str:
         sprites.append((enter, leave, display_start, top, note_width, h, r, *rgb, raw_start, raw_end))
 
     sprites.sort(key=lambda sprite: sprite[0])
-    frame_data = []
-    first = 0
-    stop = 0
-    tail = max(note[1] for note in sprites) + 1 / fps
-    frame_count = max(1, math.ceil(tail * fps))
-    for frame in range(frame_count):
-        t = frame / fps
-        while first < len(sprites) and sprites[first][1] <= t:
+    # At each boundary keep the candidate slice and the number of sounding notes.
+    # An earlier long note may outlive a later one, so the shader checks each
+    # candidate's own exit time before drawing it.
+    hits = Counter()
+    events = {0.0}
+    for enter, leave, *_, onset, end in sprites:
+        events.update((enter, leave, onset, end))
+        hits[onset] += 1
+        hits[end] -= 1
+    timeline = []
+    first = stop = sounding = 0
+    for time in sorted(events):
+        sounding += hits[time]
+        while first < len(sprites) and sprites[first][1] <= time:
             first += 1
-        stop = max(first, stop)
-        while stop < len(sprites) and sprites[stop][0] <= t:
+        while stop < len(sprites) and sprites[stop][0] <= time:
             stop += 1
-        hit = any(note[-2] <= t < note[-1] for note in sprites[first:stop])
-        frame_data.extend((first, stop, int(hit), int(t < tail)))
+        timeline.extend((time, first, stop, int(sounding > 0)))
+    event_count = len(timeline) // 4
+    tail = max(note[1] for note in sprites)
 
     note_data = []
     for enter, leave, display_start, top, w, h, radius, red, green, blue, _, _ in sprites:
         note_data.extend((enter, leave, display_start, 0, top, w, h, radius, red, green, blue, 0))
 
-    data = frame_data + note_data
+    data = timeline + note_data
     texture_width = 512
     data.extend([0] * (-len(data) % (texture_width * 4)))
     texture_height = len(data) // (texture_width * 4)
@@ -122,7 +129,7 @@ def build_hook(lyrics: str, notes: list[Note], fps: int, offset_ms: int) -> str:
 
     """
     shade = (
-        f"#define MIDI_FRAME_COUNT {frame_count}\n#define MIDI_FPS {fps}.0\n"
+        f"#define MIDI_EVENT_COUNT {event_count}\n#define MIDI_END {tail:.12e}\n"
         + """vec4 midi_read(int i) {
         return texelFetch(MIDIDATA, ivec2(i % 512, i / 512), 0);
     }
@@ -136,16 +143,19 @@ def build_hook(lyrics: str, notes: list[Note], fps: int, offset_ms: int) -> str:
     vec4 midi_layer(vec4 canvas) {
         vec2 p = HOOKED_pos * vec2(1920.0, 1080.0);
         const float judge = 672.0;
-        int idx = frame - 1;
-        if (idx < 0 || idx >= MIDI_FRAME_COUNT || p.y >= 432.0) return canvas;
-        vec4 flags = midi_read(idx);
-        if (flags.w == 0.0) return canvas;
-
+        float t = MIDI_CLOCK;
+        if (t < 0.0 || t >= MIDI_END || p.y >= 432.0) return canvas;
+        int lo = 0, hi = MIDI_EVENT_COUNT;
+        while (lo + 1 < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (midi_read(mid).x <= t) lo = mid;
+            else hi = mid;
+        }
+        vec4 event = midi_read(lo);
         canvas.rgb = mix(canvas.rgb, vec3(122.0 / 255.0), 0.35);
-        float t = float(idx) / MIDI_FPS;
         for (int layer = 0; layer < (p.x >= judge ? 2 : 1); ++layer) {
-            for (int i = int(flags.x); i < int(flags.y); ++i) {
-                int addr = MIDI_FRAME_COUNT + i * 3;
+            for (int i = int(event.y); i < int(event.z); ++i) {
+                int addr = MIDI_EVENT_COUNT + i * 3;
                 vec4 timing = midi_read(addr);
                 if (t < timing.x || t >= timing.y) continue;
                 vec4 geom = midi_read(addr+1);
@@ -164,18 +174,24 @@ def build_hook(lyrics: str, notes: list[Note], fps: int, offset_ms: int) -> str:
         }
 
         if (p.x >= judge-2.0 && p.x < judge+2.0) {
-            canvas.rgb = flags.z > 0.0 ? vec3(1.0, 210.0/255.0, 0.0) : vec3(84.0/255.0);
+            canvas.rgb = event.w > 0.0 ? vec3(1.0, 210.0/255.0, 0.0) : vec3(84.0/255.0);
         }
         return canvas;
     }
     """
     )
     anchor = "//!BIND KARADATA\n"
-    entry = "vec4 hook() {\n    vec4 bg=HOOKED_tex(HOOKED_pos);"
+    entry = "vec4 hook() {"
     if lyrics.count("//!HOOK MAIN") != 1 or lyrics.count(anchor) != 1 or lyrics.count(entry) != 1:
-        raise RuntimeError("The Namioto hook layout changed. Use a supported single-pass Namioto lyric hook.")
+        raise ValueError("Expected a single-pass kara-templater lyric Hook")
+    # Continuous headers store seconds. Historical grid headers store the
+    # window origin in frames. PTS is absolute in both formats.
+    origin = "item(1)" if "return karaSceneAt(" in lyrics else "0."
+    if "PTS * item(0)" in lyrics:
+        origin = "(item(1)/item(0))"
+    shade = shade.replace("MIDI_CLOCK", f"(PTS >= 0. ? PTS : {origin} + float(frame-1)/{fps:.12e})")
     lyrics = lyrics.replace(anchor, anchor + "//!BIND MIDIDATA\n")
-    lyrics = lyrics.replace(entry, "vec4 lyric_layer(vec4 bg) {")
+    lyrics = lyrics.replace(entry, "vec4 lyric_layer() {")
     return (
         header.rstrip()
         + "\n\n"
@@ -184,7 +200,7 @@ def build_hook(lyrics: str, notes: list[Note], fps: int, offset_ms: int) -> str:
         + shade
         + """
     vec4 hook() {
-        return midi_layer(lyric_layer(HOOKED_tex(HOOKED_pos)));
+        return midi_layer(lyric_layer());
     }
     """
     )
@@ -195,7 +211,7 @@ def main() -> None:
     parser.add_argument("source", type=Path, help="Namioto project or melody MIDI")
     parser.add_argument("lyrics", type=Path, help="Single-pass lyric Hook")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--fps", type=int, required=True, help="Same integer frame rate as the lyric hook and renderer")
+    parser.add_argument("--fps", type=Fraction, default=Fraction(60), help="Constant video rate for frame-counter-only hosts")
     parser.add_argument("--song-input", type=Path, help="Timing directory supplying the MIDI convention and offset")
     parser.add_argument("--channel", type=int, choices=range(16), help="Melody channel (default: 0 for a project)")
     parser.add_argument("--wavetone", action=argparse.BooleanOptionalAction, help="Override the MIDI convention")
@@ -223,7 +239,7 @@ def main() -> None:
             notes = [note for note in midi.read(args.source, wavetone=compatible).notes
                      if args.channel is None or note.channel == args.channel]
         offset = offset if args.offset_ms is None else args.offset_ms
-        hook = build_hook(args.lyrics.read_text(encoding="utf-8"), notes, args.fps, offset)
+        hook = build_hook(args.lyrics.read_text(encoding="utf-8"), notes, float(args.fps), offset)
         write_text(args.out, hook)
     except (OSError, EOFError, TypeError, ValueError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")

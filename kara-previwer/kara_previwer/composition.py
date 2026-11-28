@@ -80,14 +80,6 @@ def normalize(proposal, composition):
             target = node.get("target", spec["targets"][0] if spec else "")
             if spec is None or target not in spec["targets"]:
                 raise ValueError("该组件无法应用到所选目标")
-            slot = (track, spec["slot"], target)
-            if not spec["repeatable"] and any(
-                other_track == track and other_slot == spec["slot"]
-                and (other_target == target or other_target == "track" or target == "track")
-                for other_track, other_slot, other_target in occupied
-            ):
-                raise ValueError("该位置只能放一个组件")
-            occupied.add(slot)
             fields = spec["parameters"]
             values, bindings, controls = (node.get(key, {}) for key in ("values", "bindings", "controls"))
             if any(not isinstance(data, dict) or data.keys() - fields.keys() for data in (values, bindings, controls)):
@@ -141,6 +133,13 @@ def normalize(proposal, composition):
                 identity = (field["kind"], field["unit"], value, resolved)
                 if shared.setdefault(bound, identity) != identity:
                     raise ValueError("共享参数需要相同的值、类型和控件设置")
+            partition = result.get(spec.get("slot_parameter"))
+            if not spec["repeatable"]:
+                if any(other_track == track and other_slot == spec["slot"] and other_part == partition
+                       and (other_target == target or "track" in (other_target, target))
+                       for other_track, other_slot, other_part, other_target in occupied):
+                    raise ValueError("该位置只能放一个组件")
+                occupied.add((track, spec["slot"], partition, target))
             item = {
                 "id": node_id, "component": component, "target": target, "values": result,
                 "bindings": bindings, "controls": custom,

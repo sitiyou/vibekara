@@ -4,6 +4,20 @@ from kara_previwer.bundle import editing_clip, resource_path, segment_clip
 
 
 class SegmentTest(unittest.TestCase):
+    def test_capture_timestamps_between_frames_and_in_partial_tail(self):
+        from kara_previwer.server import validate_capture_time
+
+        clip = {"start": 14, "duration": 1.21, "fps": 30, "continuous": True}
+        validate_capture_time(clip, 3, 14.103)
+        validate_capture_time(clip, 36, 15.21)
+        for index, time in [(2, 14.103), (3, 14.099), (36, 15.211), (37, 15.21)]:
+            with self.subTest(index=index, time=time), self.assertRaises(ValueError):
+                validate_capture_time(clip, index, time)
+        clip.pop("continuous")
+        validate_capture_time(clip, 3, 14.1)
+        with self.assertRaises(ValueError):
+            validate_capture_time(clip, 3, 14.103)
+
     def test_frame_clock_and_partial_tail(self):
         clip = {"start": 14, "duration": 17.21, "fps": 30, "segment_frames": 240}
         for frame, offset, count in [
@@ -16,6 +30,8 @@ class SegmentTest(unittest.TestCase):
             self.assertEqual(segment["media_offset"], offset)
             self.assertEqual(segment["start"], 14 + offset)
             self.assertAlmostEqual(segment["duration"] * 30, count)
+        tail = segment_clip({**clip, "continuous": True}, 516)
+        self.assertEqual(tail["start"] + tail["duration"], clip["start"] + clip["duration"])
         for invalid in [-1, 517, 2.5, True]:
             with self.assertRaises(ValueError):
                 segment_clip(clip, invalid)

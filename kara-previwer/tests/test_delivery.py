@@ -6,11 +6,41 @@ from pathlib import Path
 from unittest.mock import patch
 
 from kara_previwer.bundle import store_song_input
-from kara_previwer.delivery import accepted_build, rebuild, snapshot
+from kara_previwer.delivery import accepted_build, delivery_rate, rebuild, snapshot
 from kara_previwer.store import Session
 
 
 class DeliveryTest(unittest.TestCase):
+    def test_fractional_delivery_rates_use_the_continuous_clock(self):
+        self.assertIs(type(delivery_rate("60")), int)
+        self.assertEqual(delivery_rate("29.97"), 29.97)
+        self.assertEqual(delivery_rate("30000/1001"), 30000 / 1001)
+        for invalid in ("nan", "1/0", "0", "241"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                delivery_rate(invalid)
+
+    def test_pitch_lane_tracks_subframe_note_events_independently_of_video_rate(self):
+        import runpy
+        import struct
+
+        try:
+            from namioto.project import Note
+        except ImportError:
+            self.skipTest("requires Namioto")
+        script = Path(__file__).resolve().parents[2] / "skills/vibekara-export/assets/midi_visualizer.py"
+        build = runpy.run_path(str(script))["build_hook"]
+        lyrics = "//!HOOK MAIN\n//!BIND KARADATA\nvec4 hook() { return karaSceneAt(bg, uv, time); }"
+        notes = [Note(1.002, .001, 60), Note(1.003, .002, 64)]
+        at30 = build(lyrics, notes, 30, 0)
+        at120 = build(lyrics, notes, 120, 0)
+        self.assertEqual(at30.split("//!HOOK MAIN")[0], at120.split("//!HOOK MAIN")[0])
+        count = int(at30.split("#define MIDI_EVENT_COUNT ")[1].splitlines()[0])
+        raw = bytes.fromhex(at30.splitlines()[4])
+        events = list(struct.iter_unpack("<4f", raw[:16 * count]))
+        for seconds, sounding in [(1.006, 0), (1.0025, 1), (1.001, 0), (1.004, 1)]:
+            event = next(row for row in reversed(events) if row[0] <= seconds)
+            self.assertEqual(event[3], sounding)
+
     def test_rebuild_uses_the_accepted_project_and_export_overrides(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -41,6 +71,44 @@ class DeliveryTest(unittest.TestCase):
 
             with patch("kara_previwer.delivery.compile_job", side_effect=compile_fixture):
                 rebuild(approved, root / "out.hook")
+
+    def test_continuous_delivery_compiles_the_whole_song_with_the_saved_values(self):
+        from kara_previwer.compiler import run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = Session.create(root / "state", "continuous review")
+            (session.root / "recipe.py").write_text("# fixture")
+            (session.root / "song.nto").write_text("{}")
+            (session.root / "configs").mkdir()
+            (session.root / "configs" / "build").write_text(json.dumps({
+                "script": "recipe.py", "template": "test", "python": "recipe-python", "project": "song.nto",
+            }))
+            session.publish(0, {"config": "build", "clip": {"start": 36, "duration": 8, "audio": "review.mp4", "continuous": True}})
+            session.submit({"action": "accept", "token": str(uuid.uuid4()), "version": 1, "values": {"size": 42}})
+            proposal, item = accepted_build(session)
+            approved = root / "approved"
+            snapshot(session, proposal, item, 30, approved)
+
+            def compile_fixture(config, **job):
+                return run({**config, **job})
+
+            with (
+                patch("kara_previwer.delivery.compile_job", side_effect=compile_fixture),
+                patch("kara_previwer.compiler.load_recipe") as load_recipe,
+                patch("kara_previwer.compiler.load_project_song"),
+                patch("kara_previwer.compiler.build_scene") as build_scene,
+            ):
+                recipe = load_recipe.return_value
+                recipe.formats = ("hook",)
+                recipe.resolve.side_effect = dict
+                scene = build_scene.return_value
+                scene.export.side_effect = lambda output, **options: Path(output).write_text("timed")
+                rebuild(approved, root / "result.hook")
+                self.assertEqual(build_scene.call_args.args[2], {"size": 42})
+                _, options = scene.export.call_args
+                self.assertEqual(options, {"fps": 30, "start": 0, "duration": None})
+                self.assertEqual((root / "result.hook").read_text(), "timed")
 
     def test_previous_recipe_imports_can_read_a_saved_project(self):
         try:

@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Registration and typed parameters for explicitly loaded review recipes."""
 
+from __future__ import annotations
+
 import math
 import runpy
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.util import find_spec
 from pathlib import Path
 
-from kara_templater import Color, Scene
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from kara_templater import Scene
 from namioto.params import Field
 
 from . import timing
@@ -18,6 +23,8 @@ from .timing import TemplateSong
 
 def parameter_value(field: Field, value):
     if field.kind == "color":
+        from kara_templater import Color
+
         Color.hex("#" + str(value).lstrip("#"))
         return str(value).lstrip("#")
     if field.kind == "bool":
@@ -54,6 +61,7 @@ class Template:
     validate: Callable[[dict], None] | None = None
     semantic: bool = False
     palette_parameters: tuple[str, ...] = ()
+    components: Mapping = field(default_factory=dict)
 
     def resolve(self, overrides: Mapping) -> dict:
         result = {}
@@ -82,7 +90,7 @@ class Registry:
 
     def add(
         self, *, id, title, build, formats=("ass", "hook"), parameters=(), validate=None,
-        semantic=False, palette_parameters=(),
+        semantic=False, palette_parameters=(), components=None,
     ):
         if not id or id in self.templates:
             raise ValueError(f"duplicate or empty template {id!r}: {self.origins.get(id)} and {self.source}")
@@ -96,7 +104,7 @@ class Registry:
             raise ValueError(f"{id}: palette parameters must name colour fields")
         if len({str(f.default).lstrip("#").upper() for f in fields if f.name in palette}) != len(palette):
             raise ValueError(f"{id}: palette parameters require distinct default colours")
-        template = Template(id, title, tuple(formats), fields, build, validate, semantic, palette)
+        template = Template(id, title, tuple(formats), fields, build, validate, semantic, palette, dict(components or {}))
         template.resolve({})
         self.templates[id] = template
         self.origins[id] = self.source

@@ -2,9 +2,10 @@ import { useEffect, useRef } from "react";
 import { RotateCcw } from "lucide-react";
 import { Field } from "./fields";
 
-export const targets = { track: "整条轨道", body: "正文", ruby: "注音" };
+export const targets = { track: "整条轨道", body: "正文", ruby: "注音", cue_icon: "倒数图标" };
 
 const labels = {
+  "Horizontal shake": "横向震动", Amplitude: "振幅", Cycles: "周期数", "Icon count": "图标数量",
   "Scanline color": "线条颜色",
   Strength: "着色强度",
   Width: "宽度",

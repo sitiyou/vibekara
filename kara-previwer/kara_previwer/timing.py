@@ -1,27 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Convert Namioto's validated lyric timing into kara-templater sources."""
 
+from __future__ import annotations
+
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from kara_templater import (
-    BLACK,
-    WHITE,
-    DocumentLyrics,
-    DocumentText,
-    Lifetime,
-    LyricMapping,
-    LyricSegment,
-    LyricSource,
-    LyricUnit,
-    RubyText,
-    TextAppearance,
-    TextRun,
-    TimedTextSpan,
-)
-from namioto.document import OVERLAP_SLACK
-from namioto.karaoke.song_input import TimedLyrics, build_song, load_project_input
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from kara_templater import LyricSource
+    from namioto.karaoke.song_input import TimedLyrics
 
 from .song_settings import read_song_settings
 
@@ -44,6 +34,8 @@ class TextUnit:
         for index, (previous, current) in enumerate(zip(self.segments, self.segments[1:], strict=False)):
             if previous.end_ms <= current.start_ms:
                 continue
+            from namioto.document import OVERLAP_SLACK
+
             if current.start_ms < max(previous.start_ms, previous.end_ms - OVERLAP_SLACK * 1000):
                 raise ValueError(f"overlapping segments in {self.text!r}")
             # Namioto may round starts and durations independently when it saves a project.
@@ -217,6 +209,22 @@ def template_song(
     track_style: Mapping[int, str] | None = None,
     colors: Mapping[int, str] | None = None,
 ) -> TemplateSong:
+    from kara_templater import (
+        BLACK,
+        WHITE,
+        DocumentLyrics,
+        DocumentText,
+        Lifetime,
+        LyricMapping,
+        LyricSegment,
+        LyricSource,
+        LyricUnit,
+        RubyText,
+        TextAppearance,
+        TextRun,
+        TimedTextSpan,
+    )
+
     if type(offset_ms) is not int or not -2147483647 <= offset_ms <= 2147483647:
         raise ValueError("offset_ms must be an integer between -2147483647 and 2147483647")
     roles = track_style or {}
@@ -285,6 +293,12 @@ DEFAULT_OFFSET_MS = -100
 def load_project_song(
     path: str | Path, *, offset_ms: int = DEFAULT_OFFSET_MS, harmony_tracks: str = ""
 ) -> TemplateSong:
+    from namioto.karaoke.song_input import load_project_input
+
+    return project_song(load_project_input(path), offset_ms, harmony_tracks)
+
+
+def project_song(timing: TimedLyrics, offset_ms: int, harmony_tracks: str) -> TemplateSong:
     roles = {}
     for entry in harmony_tracks.split(","):
         track = entry.strip()
@@ -292,11 +306,13 @@ def load_project_song(
             if not track.isdecimal() or not 0 <= int(track) < 16:
                 raise ValueError("harmony_tracks must contain MIDI channel numbers 0..15")
             roles[int(track)] = "top"
-    return template_song(load_project_input(path), offset_ms=offset_ms, track_style=roles)
+    return template_song(timing, offset_ms=offset_ms, track_style=roles)
 
 
 def load_timing_directory(directory: str | Path) -> TemplateSong:
     """Read an existing review's matched KRC/MIDI and delivery settings."""
+    from namioto.karaoke.song_input import build_song
+
     root = Path(directory)
     wavetone, offset_ms, roles, colors = read_song_settings(root)
     timing = build_song(

@@ -52,7 +52,7 @@ import {
   structureKey,
 } from "./composition";
 import { title } from "./composition-fields";
-import { occupants, placeEffect } from "./effect-placement";
+import { initialSlotValues, occupants, placeEffect } from "./effect-placement";
 import { useWorkspaceLayout } from "./workspace-layout";
 import {
   Select,
@@ -77,6 +77,24 @@ async function api(path, body) {
   const result = await r.json();
   if (!r.ok) throw Error(result.error);
   return result;
+}
+
+const mediaMicrosecond = 1e-6;
+
+function mediaTimeForFrame(clip, frame, continuous = clip.continuous) {
+  const seconds = frame / clip.fps;
+  // Some media clocks truncate seeks to microseconds. Stay inside the selected frame.
+  return continuous && frame > 0
+    ? Math.min((Math.ceil(seconds * 1e6) + 1) * mediaMicrosecond, clip.duration)
+    : seconds;
+}
+
+function frameAtTime(clip, seconds) {
+  if (!clip.continuous) return Math.floor(seconds * clip.fps + 0.001);
+  // Compare song timestamps just as the capture endpoint does. At 60 fps,
+  // 2.05 * 60 rounds below 123 even though 2.05 is exactly its boundary.
+  const nearest = Math.round(seconds * clip.fps);
+  return clip.start + seconds < clip.start + nearest / clip.fps ? nearest - 1 : nearest;
 }
 
 function App() {
@@ -114,6 +132,7 @@ function App() {
   const audio = useRef();
   const renderer = useRef();
   const presented = useRef();
+  const pendingStep = useRef();
   const clock = useRef();
   const fallback = useRef();
 
@@ -155,8 +174,7 @@ function App() {
     ? JSON.stringify([geometryKey, values, previewComposition])
     : geometryKey;
 
-  async function requestPreview(start, isCurrent, prefetch = false) {
-    const lane = prefetch ? "lookahead" : "current";
+  async function requestPreview(start, isCurrent, lane = "current") {
     while (isCurrent()) {
       const running = renderRequests.current[lane];
       if (running) {
@@ -416,16 +434,28 @@ function App() {
     };
   }, [proposal?.version, proposal?.composition, direction]);
 
-  function draw(frame, force = false) {
+  function drawPausedSeek(event) {
+    // During playback the animation frame draws the latest media time.
+    const media = event.currentTarget;
+    const step = pendingStep.current;
+    const matches = step && step.clip === presented.current?.clip && media.paused &&
+      Math.abs(media.currentTime - step.seconds) <= 2 * mediaMicrosecond;
+    if (!matches || event.type === "seeked") pendingStep.current = null;
+    if (media.paused) draw(matches ? step.frame : undefined);
+  }
+
+  function draw(frame, force = false, mediaTime = audio.current?.currentTime) {
     const view = presented.current;
     if (segments.current) {
       const { player, clip } = segments.current;
       const target =
-        frame ?? Math.floor(audio.current.currentTime * clip.fps + 0.001);
-      if (
-        !player.select(target) ||
-        (clip.motion && (audio.current.seeking || audio.current.readyState < 2))
-      ) {
+        frame ?? frameAtTime(clip, mediaTime);
+      const selected = player.select(target);
+      if (clip.motion && (audio.current.seeking || audio.current.readyState < 2)) {
+        setReady(false);
+        return;
+      }
+      if (!selected) {
         setReady(false);
         if (
           !view ||
@@ -449,9 +479,12 @@ function App() {
       0,
       Math.min(
         Math.ceil(c.duration * c.fps) - 1,
-        frame ?? Math.floor(audio.current.currentTime * c.fps + 0.001),
+        frame ?? frameAtTime(c, mediaTime),
       ),
     );
+    const seconds = c.continuous && !view.fallback && frame === undefined
+      ? Math.min(mediaTime, c.duration)
+      : i / c.fps;
     if (view.fallback) {
       const video = fallback.current;
       const offset = view.mediaOffset || 0;
@@ -470,12 +503,13 @@ function App() {
         if (video.paused) video.play().catch(() => {});
       }
     } else {
-      if (!force && frame === undefined && view.frame === i) return;
-      renderer.current.draw(c.start + i / c.fps);
+      if (!force && frame === undefined && view.seconds === seconds) return;
+      renderer.current.draw(c.start + seconds);
     }
+    view.seconds = seconds;
     view.frame = i;
     canvas.current.dataset.frame = i;
-    const ms = Math.round((c.start + i / c.fps) * 1000);
+    const ms = Math.round((c.start + seconds) * 1000);
     if (clock.current) {
       clock.current.textContent =
         Math.floor(ms / 60000) +
@@ -485,14 +519,48 @@ function App() {
   }
 
   useEffect(() => {
-    let raf;
+    const media = audio.current;
+    let raf, videoCallback, sample, lastTime;
+    const clear = () => {
+      sample = null;
+      lastTime = undefined;
+    };
+    const observeFrame = (_, frame) => {
+      if (!media.paused && !media.seeking) {
+        sample = { pts: frame.mediaTime, clock: media.currentTime };
+      }
+      videoCallback = media.requestVideoFrameCallback(observeFrame);
+    };
+    if (proposal?.clip?.continuous && media?.requestVideoFrameCallback) {
+      videoCallback = media.requestVideoFrameCallback(observeFrame);
+      for (const event of ["seeking", "pause", "emptied"]) media.addEventListener(event, clear);
+    }
     const tick = () => {
-      if (!audio.current?.paused) draw();
+      if (media && !media.paused) {
+        const view = presented.current;
+        const clock = media.currentTime;
+        let time = clock;
+        if (sample && view?.clip.continuous && !view.fallback && !media.seeking &&
+            media.readyState >= 2 && media.playbackRate > 0 && clock >= sample.clock) {
+          // Continue between video frames. A late frame callback must not rewind a sweep.
+          time = Math.max(lastTime ?? 0, sample.pts + (clock - sample.clock));
+          lastTime = time;
+        } else {
+          lastTime = undefined;
+        }
+        draw(undefined, false, time);
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (videoCallback !== undefined) {
+        media.cancelVideoFrameCallback(videoCallback);
+        for (const event of ["seeking", "pause", "emptied"]) media.removeEventListener(event, clear);
+      }
+    };
+  }, [proposal?.clip?.motion, proposal?.clip?.continuous]);
 
   useEffect(() => {
     if (!proposal) return;
@@ -506,7 +574,7 @@ function App() {
           !(key in materialDefaults) && value !== proposal.values[key],
       );
     const clip =
-      changed && proposal.clip.edit_segment_frames
+      changed && proposal.clip.edit_segment_frames && !cached.current.has(geometryKey)
         ? { ...proposal.clip, segment_frames: proposal.clip.edit_segment_frames }
         : proposal.clip;
     const unavailable = Object.entries(proposal.fonts || {}).find(
@@ -524,8 +592,8 @@ function App() {
       if (media.getAttribute("src") !== clip.audio) {
         const position =
           previous && previous.clip.audio !== clip.audio
-            ? previous.clip.start + previous.frame / previous.clip.fps - clip.start
-            : (clip.entry_frame || 0) / clip.fps;
+            ? previous.clip.start + media.currentTime - clip.start
+            : mediaTimeForFrame(clip, clip.entry_frame || 0);
         media.src = clip.audio;
         media.currentTime = Math.max(0, Math.min(position, clip.duration));
       }
@@ -541,6 +609,19 @@ function App() {
         requestPreview,
         resume,
         hookCache: segmentHooks.current,
+        prepareWhole: changed && clip.continuous && !proposal.clip.segment_frames
+          ? async (valid) => {
+              const {hook} = await requestPreview(
+                () => api("render", {version: proposal.version, direction, ...snapshot, whole: true, prefetch: true}),
+                valid, "whole",
+              );
+              if (!valid()) return;
+              const activate = await renderer.current.prepare(hook, clip.background, clip.motion);
+              if (!valid()) return;
+              cached.current.set(geometryKey, hook);
+              return {hook, activate};
+            }
+          : undefined,
         canvas: canvas.current,
         fallback: fallback.current,
         renderer: () => (renderer.current ??= createRenderer(canvas.current)),
@@ -610,7 +691,7 @@ function App() {
           native = await nativeFrame(
             fallback.current,
             (snap) =>
-              api("native", { version: proposal.version, direction, ...snap }),
+              api("native", { version: proposal.version, direction, ...snap, hook }),
             () => preview.current,
             () => seq === latest.current,
             (a, b) => a.values === b.values && a.composition === b.composition,
@@ -621,7 +702,7 @@ function App() {
         if (audio.current.getAttribute("src") !== clip.audio) {
           const position = previous
             ? previous.clip.start + audio.current.currentTime - clip.start
-            : (clip.entry_frame || 0) / clip.fps;
+            : mediaTimeForFrame(clip, clip.entry_frame || 0);
           const playing = !audio.current.paused;
           audio.current.src = clip.audio;
           audio.current.currentTime = Math.max(
@@ -658,7 +739,7 @@ function App() {
     }
 
     if (!hit && changed) setStatus("正在更新当前片段");
-    if (hit) {
+    if (hit || !changed) {
       apply();
       return () => {
         latest.current++;
@@ -702,11 +783,16 @@ function App() {
     const v = presented.current;
     if (!v) return;
     audio.current.pause();
+    const previous = pendingStep.current;
+    const from = previous?.clip === v.clip ? previous.frame : v.frame;
     const i = Math.max(
       0,
-      Math.min(Math.ceil(v.clip.duration * v.clip.fps) - 1, v.frame + n),
+      Math.min(Math.ceil(v.clip.duration * v.clip.fps) - 1, from + n),
     );
-    audio.current.currentTime = i / v.clip.fps;
+    const seconds = i / v.clip.fps;
+    const continuous = v.clip.continuous && !v.fallback;
+    pendingStep.current = continuous ? { clip: v.clip, seconds, frame: i } : null;
+    audio.current.currentTime = mediaTimeForFrame(v.clip, i, continuous);
     draw(i);
     return i;
   }
@@ -724,23 +810,30 @@ function App() {
   async function grab() {
     if (trial) return;
     const v = presented.current;
-    if (!matchesCurrent(v)) return;
-    audio.current.pause();
-    const target = v.frame / v.clip.fps;
     const media = audio.current;
+    if (!matchesCurrent(v) || media.seeking) return;
+    const continuous = v.clip.continuous && !v.fallback;
+    const target = continuous ? v.seconds : v.frame / v.clip.fps;
+    if (!Number.isFinite(target)) return;
+    media.pause();
     if (Math.abs(media.currentTime - target) > 0.00001) media.currentTime = target;
+    const position = media.currentTime;
+    // A new seek can finish the wait for the previous capture on the same clip.
+    const stillAtCapture = () => presented.current === v && media.paused &&
+      Math.abs(media.currentTime - position) <= mediaMicrosecond;
     if (v.clip.motion && media.seeking) {
       await new Promise((resolve) =>
         media.addEventListener("seeked", resolve, { once: true }),
       );
     }
-    if (presented.current !== v) return;
-    draw(Math.round(target * v.clip.fps), true);
+    if (!stillAtCapture()) return;
+    draw(continuous ? undefined : Math.round(target * v.clip.fps), true, target);
     if (v.fallback && fallback.current.seeking) {
       await new Promise((resolve) =>
         fallback.current.addEventListener("seeked", resolve, { once: true }),
       );
     }
+    if (!stillAtCapture() || v.seconds !== target) return;
     let pixels = canvas.current;
     if (v.fallback || v.clip.motion) {
       pixels = document.createElement("canvas");
@@ -772,7 +865,7 @@ function App() {
       fps: v.clip.fps,
       frame: v.frame,
       start: v.clip.start,
-      time: v.clip.start + v.frame / v.clip.fps,
+      time: v.clip.start + target,
     });
   }
 
@@ -789,7 +882,7 @@ function App() {
       hook: v.hook,
       clip: v.clip.id,
       frame: v.frame,
-      time: v.clip.start + v.frame / v.clip.fps,
+      time: v.clip.start + v.seconds,
       note,
       frames,
     };
@@ -946,9 +1039,10 @@ function App() {
         ...makeNode(item.kind, schema[item.kind]),
         target: item.target,
       };
+    if (!item.node) Object.assign(node.values, initialSlotValues(items, schema, item.kind, node.target));
     const same =
       !item.node &&
-      occupants(items, schema, item.kind, node.target).find(
+      occupants(items, schema, item.kind, node.target, null, node.values).find(
         ({ node: old }) =>
           old.component === item.kind && old.target === node.target,
       );
@@ -1303,13 +1397,14 @@ function App() {
                     ref={audio}
                     slot="media"
                     loop
+                    onPlay={() => { pendingStep.current = null; }}
                     onPause={() => {
                       fallback.current?.pause();
                       draw();
                     }}
-                    onSeeking={() => draw()}
-                    onLoadedData={() => draw(undefined, true)}
-                    onSeeked={() => draw(undefined, true)}
+                    onSeeking={drawPausedSeek}
+                    onLoadedData={() => draw()}
+                    onSeeked={drawPausedSeek}
                   />
                 </media-controller>
                 <canvas
@@ -1803,9 +1898,9 @@ function App() {
                               onClick={() => {
                                 audio.current.pause();
                                 audio.current.currentTime = f.time - clip.start;
-                                draw(
-                                  Math.round((f.time - clip.start) * clip.fps),
-                                );
+                                const target = f.time - clip.start;
+                                const continuous = clip.continuous && !presented.current?.fallback;
+                                draw(continuous ? undefined : Math.round(target * clip.fps), true, target);
                                 setCapture(null);
                                 setCompare(f);
                               }}

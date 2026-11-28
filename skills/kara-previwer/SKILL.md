@@ -12,7 +12,10 @@ description: 在浏览器交给用户审核首次制作或修改的 karaoke 字�
 首轮多方向比选与组件库自编辑（`composition` + `compose_track()`）均为**可选项**，而非强制流程：
 
 - **方向开放或用户希望自助试放组合时**：用同一份 `.nto` 和对齐媒体发布几套有明显差异的完整候选，在「预览」用动态短片展示视觉差异并在主播放器同一时刻切换；如需开放浏览器特效库拖拽与属性自编辑，再配置 `composition` 并用 `effect_components(script_height=...)` 按 `composition_height` 查可调范围，给适合即时比较的实色扫描线参数加绑定。
+
 - **用户已有明确方向或要求定制细节特效时**：可直接提交定制模板（1 套主打方案或 2–3 套聚焦候选），只暴露字体、独立字号、描边、配色、强度等关键细调参数，无需强行套用组件库；用户已指定收藏或效果时，直接围绕指定方案制作。拿不准用户偏好时可先简短询问。
+
+编写组合前，用方案指定的 `compiler.python` 查询 `effect_components()` 的组件、目标和参数。唱前与唱后双渐变需要渐变声明提供 `slot_parameter="phase"`，倒数图标需要动作的 `targets` 包含 `cue_icon`。模板自定义组件需要该环境提供 `TemplateComponent`。[版本与组合示例](../../kara-previwer/README.md)
 
 各方案沿用默认的双行左右交替布局，用户主动要求时再调整。[发布可编辑组合](../../kara-previwer/README.md#发布可编辑的组合) · [首轮方案、导唱符和验收](../../docs/first-review.md)
 

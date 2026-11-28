@@ -42,7 +42,7 @@ export async function nativeFrame(media, request, currentValues, valid, same = s
 export function createRenderer(canvas) {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
   if (!gl) throw Error("此浏览器无法使用 WebGL 2");
-  let current, imageUrl;
+  let current, imageUrl, backgroundImage;
   const cache = new Map();
   const programs = new Map();
   const texturesByHash = new Map();
@@ -95,6 +95,17 @@ uniform sampler2D bgTex,KARAMASK,KARADATA; uniform float PTS; uniform bool overl
   }
   const background = texture(0, gl.LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  function prepareBackground(url) {
+    if (backgroundImage && backgroundImage.url === url) return backgroundImage.ready;
+    const img = new Image();
+    img.src = url;
+    const ready = img.decode().then(() => img).catch(error => {
+      if (backgroundImage?.ready === ready) backgroundImage = undefined;
+      throw error;
+    });
+    backgroundImage = {url, ready};
+    return ready;
+  }
   async function load(key) {
     const base = key + "/";
     async function resource(name) {
@@ -137,8 +148,7 @@ uniform sampler2D bgTex,KARAMASK,KARADATA; uniform float PTS; uniform bool overl
     }, p => gl.deleteProgram(p));
     const leases = [program];
     try {
-      const p = await program.value;
-      const textures = await Promise.all(["KARAMASK", "KARADATA"].map((name, index) => {
+      const textureLoads = ["KARAMASK", "KARADATA"].map((name, index) => {
         const unit = index + 1;
         const signature = [name, sizes[name], sizes.hashes?.[name] ?? key].join("/");
         const lease = acquire(texturesByHash, signature, async () => {
@@ -152,7 +162,8 @@ uniform sampler2D bgTex,KARAMASK,KARADATA; uniform float PTS; uniform bool overl
         }, tex => gl.deleteTexture(tex));
         leases.push(lease);
         return lease.value;
-      }));
+      });
+      const [p, textures] = await Promise.all([program.value, Promise.all(textureLoads)]);
       gl.useProgram(p);
       for (const [i, name] of ["bgTex", "KARAMASK", "KARADATA"].entries())
         gl.uniform1i(gl.getUniformLocation(p, name), i);
@@ -210,13 +221,10 @@ uniform sampler2D bgTex,KARAMASK,KARADATA; uniform float PTS; uniform bool overl
             throw error;
           }),
         );
-      const scene = await cache.get(key);
-      let img;
-      if (!motion && url !== imageUrl) {
-        img = new Image();
-        img.src = url;
-        await img.decode();
-      }
+      const [scene, img] = await Promise.all([
+        cache.get(key),
+        motion ? null : prepareBackground(url),
+      ]);
       return () => {
         if (img && url !== imageUrl) {
           gl.activeTexture(gl.TEXTURE0);

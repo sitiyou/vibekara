@@ -151,3 +151,57 @@ class RevisionTest(unittest.TestCase):
             first = revise(session, 1, token, patch_data)
             self.assertEqual(revise(session, 1, event["token"], patch_data), first)
             self.assertEqual(Session(session.root).state()["version"], 2)
+
+
+def test_independent_gradient_phases_and_body_shake_survive_reopen(tmp_path):
+    import pytest
+
+    templater = pytest.importorskip("kara_templater")
+    schema = templater.component_catalog()["components"]
+    proposal = {"composition_tracks": {"lead": "Lead"}, "component_schema": schema, "parameters": []}
+    nodes = [
+        {"id": "entry", "component": "entry-fade"},
+        {"id": "motion", "component": "shake", "target": "body", "values": {"amplitude": 12}},
+        {"id": "before", "component": "lyric-gradient", "values": {"phase": "waiting", "start": "002244"}},
+        {"id": "after", "component": "lyric-gradient", "values": {"phase": "sung", "start": "FF9933"}},
+    ]
+    candidate = {"version": 1, "groups": [
+        {"id": "lead", "track": "lead", "label": "Lead", "components": nodes},
+    ]}
+    if not hasattr(templater, "TemplateComponent"):
+        with pytest.raises(ValueError):
+            normalize(proposal, candidate)
+        return
+    graph = normalize(proposal, candidate)
+    session = Session.create(tmp_path, "composition")
+    session.publish(0, {})
+    session.save_draft(1, 0, 0, {}, graph)
+    assert normalize(proposal, Session(session.root).state()["drafts"]["1:0"]["composition"]) == graph
+
+
+def test_recipe_can_publish_its_component_and_rebuild_it(tmp_path):
+    import pytest
+
+    if not hasattr(pytest.importorskip("kara_templater"), "TemplateComponent"):
+        pytest.skip("compiler has the built-in component catalog only")
+    from kara_previwer.compiler import run
+    from kara_previwer.templates import load_templates
+    from kara_templater import ComponentSelection, Track, compose_track
+
+    script = tmp_path / "recipe.py"
+    script.write_text("""
+from kara_templater import EffectComponent, Jump, LyricRule, TemplateComponent
+def build(song, values, *, composition): ...
+def leap(selection, values):
+    return LyricRule("character", "timing", Jump(12), compose=True)
+def register(registry):
+    registry.add(id="custom", title="Custom", semantic=True, build=build,
+                 components={"leap": TemplateComponent(EffectComponent("Leap", "effects", ("body",), True), leap)})
+""")
+    schema = run({"script": str(script), "template": "custom", "describe": True, "describe_composition": True,
+                  "composition_height": 720, "component_preview_directory": str(tmp_path),
+                  "component_preview_output": str(tmp_path)})
+    assert schema["component_schema"]["leap"]["targets"] == ("body",)
+    components = load_templates([script]).get("custom").components
+    track = compose_track(Track(id="main"), (ComponentSelection("my-leap", "leap", "body"),), components=components)
+    assert track.effects[-1].animation.height == 12

@@ -123,4 +123,4 @@ pymss infer model_bs_roformer_ep_368_sdr_12.9628 --source huggingface \
 ## 可选的视频处理
 
 - **超分。** 低清动画需要提升画质时，在细线、小字和运动片段比较普通缩放与 2× 超分。保留原始帧率、宽高比和色彩范围。先裁回超分有效画面，再按交付规格缩放并叠字。现有本机实现见[本地偏好](preferences.md)。
-- **音高轨。** 用 vibekara 的 [`midi_visualizer.py`](../skills/vibekara-export/assets/midi_visualizer.py) `SONG.nto lyrics.hook --fps FPS --out lyrics-with-pitch.hook` 合并旋律与整曲单 pass Hook。按需用 `--channel` 选择工程里的旋律渠道，用 `--offset-ms` 应用与歌词相同的交付偏移。有单独的旋律 MIDI 时也可直接作为输入。确认音符到达标线的时刻，并输出独立版本。
+- **音高轨。** 用 vibekara 的 [`midi_visualizer.py`](../skills/vibekara-export/assets/midi_visualizer.py) `SONG.nto lyrics.hook --fps FPS --out lyrics-with-pitch.hook` 合并旋律与整曲单 pass Hook。音高轨按音符事件与歌曲 PTS 绘制。`--fps` 用于只有帧计数的宿主。按需用 `--channel` 选择工程里的旋律渠道，用 `--offset-ms` 应用与歌词相同的交付偏移。有单独的旋律 MIDI 时也可直接作为输入。确认音符到达标线的时刻，并输出独立版本。

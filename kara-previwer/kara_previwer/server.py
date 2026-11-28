@@ -35,6 +35,21 @@ from .proposals import check_fonts, decorate, reuse, save_package, selected
 from .store import Conflict, Session
 
 
+def validate_capture_time(clip, index, time):
+    fps = clip["fps"]
+    count = math.ceil(clip["duration"] * fps)
+    if type(index) != int or not 0 <= index < count:
+        raise ValueError("capture frame outside clip")
+    start = clip["start"] + index / fps
+    if clip.get("continuous"):
+        end = clip["start"] + min((index + 1) / fps, clip["duration"])
+        if start <= time < end or (index == count - 1 and time == end):
+            return
+    elif math.isclose(time, start):
+        return
+    raise ValueError("capture timestamp differs from its frame number")
+
+
 @lru_cache(maxsize=64)
 def composition_details(root, version, direction):
     session = Session(root)
@@ -284,16 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                         clip["id"],
                     ):
                         raise ValueError("capture clock differs from its clip")
-                    if type(frame["frame"]) != int or not 0 <= frame[
-                        "frame"
-                    ] < math.ceil(clip["duration"] * clip["fps"]):
-                        raise ValueError("capture frame outside clip")
-                    if not math.isclose(
-                        frame["time"], clip["start"] + frame["frame"] / clip["fps"]
-                    ):
-                        raise ValueError(
-                            "capture timestamp differs from its frame number"
-                        )
+                    validate_capture_time(clip, frame["frame"], frame["time"])
                     if "composition" in design or "segment_frames" in clip:
                         capture_window = preview_window(
                             session, design, frame["values"], frame["frame"], presented=frame["hook"]

@@ -1,13 +1,33 @@
 // Locations refer to existing graph nodes so hidden properties and original groups survive edits.
-export function occupants(items, schema, kind, target, exceptId) {
+function partition(spec, values) {
+  const field = spec.slot_parameter;
+  return field ? values?.[field] ?? spec.parameters[field].default : null;
+}
+
+export function occupants(items, schema, kind, target, exceptId, values = {}) {
   const spec = schema[kind];
   if (spec.repeatable) return [];
-  return items.filter(({node}) => node.id !== exceptId && schema[node.component].slot === spec.slot &&
-    (node.target === target || node.target === "track" || target === "track"));
+  const selected = partition(spec, values);
+  return items.filter(({node}) => {
+    const other = schema[node.component];
+    return node.id !== exceptId && !other.repeatable && other.slot === spec.slot &&
+      partition(other, node.values) === selected &&
+      (node.target === target || node.target === "track" || target === "track");
+  });
+}
+
+export function initialSlotValues(items, schema, kind, target) {
+  const spec = schema[kind];
+  const field = spec.slot_parameter;
+  if (!field) return {};
+  const parameter = spec.parameters[field];
+  const choices = [parameter.default, ...parameter.choices];
+  const value = choices.find(v => !occupants(items, schema, kind, target, null, {[field]: v}).length);
+  return {[field]: value ?? parameter.default};
 }
 
 export function placeEffect(graph, track, items, schema, node, location) {
-  const conflicts = occupants(items, schema, node.component, node.target, node.id);
+  const conflicts = occupants(items, schema, node.component, node.target, node.id, node.values);
   const current = items.find(item => item.node.id === node.id);
   const layers = items.filter(item => schema[item.node.component].repeatable);
   const anchor = location?.item ?? current ?? conflicts[0] ?? (schema[node.component].repeatable && layers.at(-1));

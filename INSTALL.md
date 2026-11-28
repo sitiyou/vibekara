@@ -2,6 +2,8 @@
 
 先准备 Git 和 uv。安装脚本通过 uv 创建共享的 CPython 3.14 环境，默认位于 `~/.vibekara/.venv`。它从 GitHub Release 下载 Namioto 的预编译 wheel，从 PyPI 下载 kara-templater 的预编译 wheel，并按本机显卡选择 Namioto 的分析后端。[安装 Git](https://git-scm.com/install) · [安装 uv](https://docs.astral.sh/uv/getting-started/installation/)
 
+安装的功能取决于 checkout 固定的两个包版本。当前固定的 kara-templater 1.2.2 提供内置组件目录、`OnCrossing`、`wgsl_offset` 和 `TemplateComponent`。[评审模板兼容性](kara-previwer/README.md)
+
 两个上游子模块都固定在发布 tag 对应的提交。默认安装用子模块记录的版本匹配发布包，并保留对应的 Skill、文档和源码供查阅。
 
 ## Linux

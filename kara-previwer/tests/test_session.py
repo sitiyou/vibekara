@@ -10,7 +10,7 @@ from array import array
 from pathlib import Path
 
 from kara_previwer.bundle import prepare, store_component_previews
-from kara_previwer.hook import repack
+from kara_previwer.hook import repack, unpack
 from kara_previwer.store import Conflict, Session
 
 
@@ -78,6 +78,27 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(resumed.state()["saved"], adopted)
         with self.assertRaises(Conflict):
             resumed.publish(2, first)
+
+    def test_continuous_hook_preserves_fractional_window_and_ffmpeg_clock(self):
+        parts = self.root / "parts"
+        parts.mkdir()
+        (parts / "KARAMASK.bin").write_bytes(b"\xff")
+        (parts / "KARADATA.bin").write_bytes(array("f", (1, 0.125, 2.375, 1)).tobytes())
+        timeline = {"version": 1, "start": 0.125, "end": 2.375}
+        (parts / "textures.json").write_text(json.dumps({
+            "KARAMASK": [1, 1], "KARADATA": [1, 1], "time": timeline,
+        }))
+        shader = "vec4 hook(){float time=PTS >= 0. ? PTS : -1.;return karaSceneAt(bg,uv,time);}"
+        (parts / "scene.frag").write_text(shader)
+        source = self.root / "scene.hook"
+        repack(parts, source)
+        dest = self.root / "unpacked"
+        dest.mkdir()
+        unpack(source, dest)
+        self.assertEqual(json.loads((dest / "textures.json").read_text())["time"], timeline)
+        self.assertEqual((dest / "scene.frag").read_text(), shader)
+        repack(parts, source, source_fps=120)
+        self.assertIn("float(frame-1)/1.200000000000e+02", source.read_text())
 
     def test_standalone_bundle_clock_and_lossless_native_roundtrip(self):
         parts = self.root / "scene"

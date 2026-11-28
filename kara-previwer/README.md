@@ -33,11 +33,13 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 - `session_state.py` 返回的 `cursor` 是最新事件 ID。`wait_for_events.py --after ID` 返回 ID 之后的反馈、采用和内部状态事件。第一次从 0 开始。持续监听时，超时后用原游标继续等。修订发布或采用快照保存后再推进制作记录的用户事件游标。
 - 续作先读会话状态。未采用时用 `pending_events.py` 查未处理的反馈，用 `wait_for_events.py --after ID --timeout 0` 查对应的事件 ID。已采用时用状态里的 `accepted` token 核对快照和实际交付文件。
 - `create_session.py` 在 Codex 中会尝试绑定当前线程，服务通过本机 `codex queue --resume` 投递反馈。唤醒警告写入服务日志。旧会话可在原线程用 `connect_codex.py SESSION` 补接。隔离测试时给创建脚本传 `--no-notify`。
-- `snapshot.py` 保存采用版本、完整选值、模板资源和打轴数据。默认交付帧率是 60，可用 `--fps` 覆盖。相同快照可以重试。不同构建使用不同目录。`rebuild_hook.py` 从快照重建整曲 Hook，可用 `--python` 指向新的编译环境。当前会话也可以用 `export_hook.py SESSION lyrics.hook` 直接生成整曲 Hook。
+- `snapshot.py` 保存采用版本、完整选值、模板资源和打轴数据。默认交付帧率是 60，可用 `--fps` 覆盖。相同快照可以重试。不同构建使用不同目录。`rebuild_hook.py` 从快照重建整曲 Hook，可用 `--python` 指向新的编译环境。当前会话也可以用 `export_hook.py SESSION lyrics.hook` 直接生成整曲 Hook。新版 kara-templater 默认生成连续时间 Hook。使用只提供帧计数的宿主时，设置 `--fps 30000/1001` 等实际输入帧率。
 
 ## 方案文件
 
-媒体文件以片段开头为本地零点。`clip.start` 是该点在原曲中的秒数，必须对齐 `clip.fps`。`clip.duration` 与提供的媒体时长一致。音频、图片与编译源的相对路径都以 manifest 所在目录为基准。只评审片段时可以直接提交已有的单 MAIN pass Hook。
+媒体文件以片段开头为本地零点。`clip.start` 是该点在原曲中的秒数，帧网格 Hook 需要对齐 `clip.fps`。`clip.duration` 与提供的媒体时长一致。音频、图片与编译源的相对路径都以 manifest 所在目录为基准。只评审片段时可以直接提交已有的单 MAIN pass Hook。
+
+评审页会识别 kara-templater 的连续时间 Hook，按歌曲时间渲染。播放视频时，支持视频帧回调的浏览器以最近提交给合成器的视频帧时间为参考，按媒体时钟推进两帧之间的动画。暂停跳转使用选定的时间。评审服务自动识别本地编译器的时间格式，已有按帧 Hook 仍按原时钟读取。连续预览截帧时，批注和历史对照使用画面实际呈现的歌曲时间。批注同时保存所属帧号，供定位对应资源窗口。`clip.fps` 决定逐帧步长和原生视频回退的帧率。
 
 ```json
 {
@@ -141,9 +143,21 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 ### 整曲时间轴
 
-从整曲零点开始时使用 `clip.start: 0`。将已对齐的整曲媒体提供给 `clip.audio`，填写其 `duration` 和预览 `fps`。对含原唱音轨的无字幕同画幅 MP4 设置 `motion: true`，让视频驱动播放器和画面，字幕由评审器叠加。静态画面使用 `background` 和音频。`entry_frame` 是片段内从零计数的起播帧，可定位在第一次有代表性的入唱前。交付时可从同一个采用快照按目标帧率重建。[验证编译环境](../docs/preferences.md#验证字幕编译环境)
+从整曲零点开始时使用 `clip.start: 0`。将已对齐的整曲媒体提供给 `clip.audio`，填写其 `duration` 和预览 `fps`。对含原唱音轨的无字幕同画幅 MP4 设置 `motion: true`，让视频驱动播放器和画面，字幕由评审器叠加。静态画面使用 `background` 和音频。`entry_frame` 是片段内从零计数的起播帧，可定位在第一次有代表性的入唱前。重建沿用采用快照中保存的 `fps`；需要更改它时，从同一采用事件保存新快照。[验证编译环境](../docs/preferences.md#验证字幕编译环境)
 
-省略 `segment_frames` 会在发布时编译整个预览范围。浏览器加载一次着色器与纹理，播放与拖动直接使用媒体时间。字体、排版等几何修改会触发重新编译。
+如果正在编码供反复拖动评审的 H.264 预览视频，可以在 FFmpeg 编码命令里加上 `-force_key_frames 'expr:gte(t,n_forced*0.25)'`，让每次随机跳转只需从较近的关键帧开始解码。对变帧率视频，实际关键帧落在相应时间点附近的源帧上。这个选项只影响预览视频的编码，字幕仍按目标 PTS 求值。
+
+已有对齐的 H.264/AAC MP4 时，如果频繁跨段跳转仍有明显等待，可以生成一份每帧都能独立解码的评审副本。下面的命令保留变帧率画面的时间间隔，复制第一条音轨，并将副本写入新文件：
+
+```sh
+ffmpeg -n -i aligned.mp4 -map 0:v:0 -map 0:a:0 \
+  -c:v libx264 -preset veryfast -crf 20 -g 1 -fps_mode passthrough -enc_time_base demux \
+  -c:a copy -movflags +faststart review-seek.mp4
+```
+
+将 `clip.audio` 指向副本并启用 `motion: true`。副本会占用更多空间，最终压制继续使用原视频。
+
+省略 `segment_frames` 会在发布时编译整个预览范围。浏览器加载一次着色器与纹理，播放与拖动直接使用媒体时间。字体、排版等几何修改会触发重新编译。长曲启用连续时间时，先显示播放位置附近的修改结果。当前修改稳定后，后台准备同一版本的整曲资源；就绪后可直接跳到任意位置。若整曲超过设备上限，仍可按段预览。
 
 若采用按需分段，例如 30 fps 时，`segment_frames: 240` 每段覆盖 8 秒，`entry_frame: 420` 打开在媒体第 14 秒。使用可重建的外部模板，保留背景图作为初始画面。网页按播放位置请求字幕、预取下一段，并以原曲时间记录截帧。导出采用版本时会重新编译整曲。
 
@@ -156,3 +170,9 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 发布可编辑方案时，评审器从 `compiler.python` 对应的 kara-templater 读取组件目录和已生成的卡片，将封面和短片保存到会话。源码安装尚无生成的卡片时，评审器使用本仓库随附的预览。各版本的卡片可在离线状态下回看。
 
 开发时，在 kara-templater 仓库运行 `uv run --no-sync python -m tools.build_component_library`。可传 `--card CARD_ID` 只生成指定卡片。发布新方案时，将环境变量 `KARA_TEMPLATER_COMPONENT_PREVIEWS` 指向上游的 `build/component-catalog/previews/`。已有会话保留各版发布时的卡片。
+
+先用方案的 `compiler.python` 查询 `kara_templater.effect_components()`。公开安装固定的 kara-templater 1.2.2 支持内置目录、组合模板及下述使用 `TemplateComponent` 的自定义组件、双阶段渐变和倒数图标动作。
+
+组合模板可以在 `registry.add(..., components=definitions)` 中显式公开自己的组件，再由 `compose_track(..., components=definitions)` 从同一份声明重建。映射的键是稳定组件 ID，值是 kara-templater 的 `TemplateComponent(spec, build)`。`spec` 描述名称、允许的目标、参数及作用位置；`build(selection, values)` 接收解析后的值并返回歌词效果。编辑器保存选择和参数，模板保留 Python 和 WGSL 实现。
+
+歌词渐变按唱前、唱后分别占用位置，可以同时配置。横向震动、弹跳等动作按顺序叠加。目录中支持「倒数图标」的动作可以先于 Cue 加入草稿。使用能报告跨越时刻的 Cue 时，图标共用扫色前沿，动作从首次经过图标中心开始。

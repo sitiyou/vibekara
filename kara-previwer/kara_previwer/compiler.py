@@ -237,13 +237,16 @@ def inspect_lyrics(scene, interval):
     return {"tracks": sorted(details), "details": details}
 
 
-def run(job):
+def run(job, *, prepared_song=None):
     recipe = load_recipe(job["script"], job["template"])
     if not recipe.semantic or "hook" not in recipe.formats:
         raise ValueError("review requires a recipe registered with semantic=True and Hook support")
     values = recipe.resolve(job.get("values", {}))
     if job.get("describe"):
+        from kara_templater import Scene
+
         schema = {
+            "continuous_resources": hasattr(Scene, "export_continuous_resources"),
             "parameters": [asdict(field) for field in recipe.parameters],
             "values": values,
             "material_fields_allowed": recipe.validate is None and any(
@@ -255,9 +258,16 @@ def run(job):
             if parameter is None or parameter.kind not in (parameter.KEYWORD_ONLY, parameter.POSITIONAL_OR_KEYWORD):
                 raise ValueError("组合模板的构建函数需要显式 composition 参数")
             schema.update(describe_components(job))
+            declarations = schema["component_schema"]
+            for name, extension in recipe.components.items():
+                if name in declarations:
+                    raise ValueError(f"模板组件 ID 与内置组件重复：{name}")
+                declarations[name] = asdict(extension.spec)
         return schema
     timing = timing_key(job)
-    if "project" in job:
+    if prepared_song is not None:
+        song = prepared_song
+    elif "project" in job:
         song = load_project_song(*timing)
     elif "song_input" in job:
         song = load_timing_directory(job["song_input"])
@@ -283,6 +293,8 @@ def run(job):
                 song, preview_interval=(job["start"], job["start"] + job["duration"])
             )
         scene = build_scene(recipe, song, values, job.get("composition"))
+    if job.get("continuous") and not hasattr(scene, "export_continuous"):
+        raise ValueError("this snapshot requires a kara-templater build with continuous Hook support")
     export = scene.export_resources if job.get("resources_output") else scene.export
     export(
         job["output"],
@@ -311,8 +323,59 @@ def track_producer_modules(watched):
                     watched[path] = module_stamp(path)
 
 
+def cold_project_song(job):
+    """Overlap project parsing with importing the template in a fresh compiler."""
+    import pickle
+    import subprocess
+
+    from kara_previwer.timing import project_song
+
+    path, offset, harmony = timing_key(job)
+    try:
+        process = subprocess.Popen([sys.executable, __file__, "--read-project", path],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError:
+        return load_project_song(path, offset, harmony)
+    with process as reader:
+        try:
+            load_recipe(job["script"], job["template"])
+        except BaseException:
+            reader.kill()
+            reader.communicate()
+            raise
+        payload, diagnostic = reader.communicate()
+    if reader.returncode:
+        raise ValueError(diagnostic.decode(errors="replace").strip())
+    return project_song(pickle.loads(payload), offset, harmony)
+
+
+def run_request(job):
+    if not job.get("output") or job.get("duration") is not None or job.get("shared_scene"):
+        return run(job)
+    import gc
+
+    # The whole-song scene retains its immutable node graph until export ends.
+    # Batch collections in this dedicated worker while the graph is being built.
+    thresholds = gc.get_threshold()
+    try:
+        if thresholds[0]:
+            gc.set_threshold(max(thresholds[0], 50_000), *thresholds[1:])
+        if "project" in job and "kara_templater" not in sys.modules:
+            return run(job, prepared_song=cold_project_song(job))
+        return run(job)
+    finally:
+        gc.set_threshold(*thresholds)
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    if sys.argv[1:2] == ["--read-project"]:
+        import pickle
+
+        from namioto.karaoke.song_input import load_project_input
+
+        pickle.dump(load_project_input(sys.argv[2]), sys.stdout.buffer)
+        sys.exit(0)
     watched = {Path(__file__): module_stamp(Path(__file__))}
     for line in sys.stdin:
         if any(module_stamp(path) != stamp for path, stamp in watched.items()):
@@ -320,7 +383,8 @@ if __name__ == "__main__":
             break
         try:
             with redirect_stdout(sys.stderr):
-                result = {"result": run(json.loads(line))}
+                job = json.loads(line)
+                result = {"result": run_request(job)}
         except Exception:  # noqa: BLE001 - report template errors across the subprocess boundary
             result = {"error": traceback.format_exc()}
         track_producer_modules(watched)

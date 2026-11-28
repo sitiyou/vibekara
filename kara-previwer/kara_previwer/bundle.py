@@ -7,6 +7,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -18,7 +19,7 @@ from .hook import unpack
 SONG_INPUT_FILES = ("lyrics.krc", "vocal.mid", "song.json")
 LEGACY_SONG_FIELDS = ("krc", "midi", "wavetone", "offset_ms", "track_style", "colors")
 # Editable windows are regenerated when the Hook exporter changes its packing.
-_HOOK_CACHE_VERSION = 6
+_HOOK_CACHE_VERSION = 7
 
 
 def digest(path):
@@ -105,7 +106,7 @@ def editing_clip(proposal, values):
 
 
 def segment_clip(clip, frame):
-    """Resolve a whole-media frame to a frame-aligned compiler window."""
+    """Map a media frame number to its preview window, including a partial final window."""
     count = math.ceil(clip["duration"] * clip["fps"])
     if type(frame) is not int or not 0 <= frame < count:
         raise ValueError("frame outside timeline")
@@ -115,11 +116,15 @@ def segment_clip(clip, frame):
     if type(width) is not int or width < 1:
         raise ValueError("segment_frames must be a positive integer")
     first = frame // width * width
+    offset = first / clip["fps"]
+    duration = min(width, count - first) / clip["fps"]
+    if clip.get("continuous") and first + width >= count:
+        duration = clip["duration"] - offset
     return {
         **clip,
-        "start": clip["start"] + first / clip["fps"],
-        "duration": min(width, count - first) / clip["fps"],
-        "media_offset": first / clip["fps"],
+        "start": clip["start"] + offset,
+        "duration": duration,
+        "media_offset": offset,
     }
 
 
@@ -199,12 +204,11 @@ def prepare(session, manifest, inherited=None):
         type(clip.get(k)) == int and 0 < clip[k] <= 8192 for k in ("width", "height")
     ) or not clip.get("id"):
         raise ValueError("clip needs a name and valid preview dimensions")
-    if abs(clip["start"] * fps - round(clip["start"] * fps)) > 1e-7:
-        raise ValueError("clip start must be frame aligned")
+    if type(clip.get("continuous", False)) is not bool:
+        raise ValueError("clip.continuous must be a boolean")
     entry = clip.get("entry_frame", 0)
     if "compiler" in proposal and "segment_frames" not in clip and clip["duration"] > 8:
         clip["edit_segment_frames"] = fps * 2
-    window = segment_clip(clip, entry)
     if "segment_frames" in clip and ("compiler" not in proposal or "fallback" in clip):
         raise ValueError("segmented review requires compiler-generated previews")
     directory = session.root / "assets"
@@ -313,6 +317,11 @@ def prepare(session, manifest, inherited=None):
         choices.update(proposal.get("values", {}))
         if choices:
             schema.update(compile_job(local, describe=True, values=choices))
+        supports_continuous = schema.pop("continuous_resources", False)
+        if clip.get("continuous") and not supports_continuous:
+            raise ValueError("continuous preview requires a kara-templater build with continuous Hook support")
+        clip["continuous"] = supports_continuous
+        window = segment_clip(clip, entry)
         proposal.update(schema)
         if editable:
             proposal["composition"] = normalize(proposal, proposal["composition"])
@@ -325,11 +334,27 @@ def prepare(session, manifest, inherited=None):
             session, {**proposal, "clip": window}, proposal["values"]
         )
     else:
+        window = segment_clip(clip, entry)
         proposal["hook"] = store_file(proposal["hook"], hook=True)
     for preset in proposal.get("presets", []):
         validate_values(proposal, {**proposal.get("values", {}), **preset["values"]})
     directory = session.root / proposal["hook"]
     metadata = json.loads((directory / "textures.json").read_text())
+    if "time" in metadata:
+        timeline = metadata["time"]
+        # Standalone Hooks store interval bounds in the GPU float32 texture.
+        def shader_time(seconds):
+            return struct.unpack("=f", struct.pack("=f", seconds))[0]
+
+        if (timeline.get("version") != 1 or shader_time(timeline["start"]) != shader_time(window["start"])
+                or shader_time(timeline["end"]) < shader_time(window["start"] + window["duration"])):
+            raise ValueError("continuous hook clock differs from the clip interval")
+        clip["continuous"] = True
+        return proposal
+    if clip.get("continuous"):
+        raise ValueError("continuous preview requires a continuous-time Hook")
+    if abs(clip["start"] * fps - round(clip["start"] * fps)) > 1e-7:
+        raise ValueError("clip start must be frame aligned")
     rate, first, count = metadata["clock"]
     if (rate, first) != (fps, round(window["start"] * fps)):
         raise ValueError("hook clock differs from the clip start or frame rate")
@@ -484,6 +509,8 @@ def cache_values(proposal, values):
 def resource_path(proposal, values):
     clip = proposal["clip"]
     options = {"values": cache_values(proposal, values), "fps": clip["fps"]}
+    if clip.get("continuous"):
+        options["continuous"] = True
     if "composition" in proposal:
         options["composition"] = structural_composition(proposal, proposal["composition"])
     if "compiler_stamp" in proposal:
@@ -538,7 +565,7 @@ def native_preview(session, proposal, hook, values, *, thumbnail=False):
             repack(session.root / hook, source, {
                 **{name: values[name] for name in proposal.get("material_fields", ())},
                 **material_values(proposal.get("composition")),
-            })
+            }, source_fps=clip["fps"])
             fps = clip["fps"]
             if clip.get("motion"):
                 inputs = [

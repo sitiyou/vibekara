@@ -3,10 +3,24 @@
 import json
 import shutil
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 
 from .bundle import compile_job, local_config, resolve_config
 from .proposals import check_fonts, selected
+
+
+def delivery_rate(value: str) -> int | float:
+    """Resolve a constant output rate for a frame-counter-only host."""
+    try:
+        rate = Fraction(value)
+    except (ValueError, ZeroDivisionError) as error:
+        raise ValueError("--fps must be a number or a ratio such as 30000/1001") from error
+    if not 1 <= rate <= 240:
+        raise ValueError("--fps must be between 1 and 240")
+    if rate.denominator == 1:
+        return rate.numerator
+    return float(rate)
 
 
 def accepted_build(session):
@@ -33,6 +47,8 @@ def snapshot(session, proposal, item, fps, destination):
         "faces": proposal.get("faces", {}),
         "config": config.copy(),
     }
+    if proposal.get("clip", {}).get("continuous"):
+        manifest["continuous"] = True
     if "composition" in item:
         manifest["composition"] = item["composition"]
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -73,13 +89,15 @@ def snapshot(session, proposal, item, fps, destination):
     return {key: manifest[key] for key in ("session", "token", "version", "direction", "fps")}
 
 
-def build_hook(config, source, values, fps: int, output: Path):
+def build_hook(config, source, values, fps: float, output: Path):
     """Publish the complete Hook and preserve the previous file on build failure."""
     check_fonts(source, values)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         staged = Path(tmp).resolve() / output.name
         options = {"composition": source["composition"]} if "composition" in source else {}
+        if source.get("continuous") or source.get("clip", {}).get("continuous"):
+            options["continuous"] = True
         result = compile_job(config, values=values, fps=fps, output=str(staged), **options)
         staged.replace(output)
     return result

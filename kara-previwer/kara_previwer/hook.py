@@ -63,17 +63,20 @@ def unpack(source: Path, directory: Path):
     shader = "\n".join(lines)
     if "vec4 hook()" not in shader or "//!" in shader:
         raise ValueError("expected a single MAIN pass")
-    if "PTS * item(0)" not in shader:
-        raise ValueError("expected a kara-templater hook clock")
     rate, first, count = struct.unpack_from("=3f", raw)
-    sizes["clock"] = [int(rate), int(first), int(count)]
+    if "PTS * item(0)" in shader:
+        sizes["clock"] = [int(rate), int(first), int(count)]
+    elif "PTS >= 0. ? PTS :" in shader and "return karaSceneAt(" in shader:
+        sizes["time"] = {"version": 1, "start": first, "end": count}
+    else:
+        raise ValueError("expected a kara-templater hook clock")
     if parameters:
         sizes["parameters"] = parameters
     (directory / "scene.frag").write_text(shader)
     (directory / "textures.json").write_text(json.dumps(sizes))
 
 
-def repack(directory: Path, destination: Path, values=None):
+def repack(directory: Path, destination: Path, values=None, *, source_fps=None):
     """Reconstruct a supported native hook from its lossless browser resources."""
     sizes = json.loads((directory / "textures.json").read_text())
     with destination.open("w", encoding="ascii") as out:
@@ -102,4 +105,9 @@ def repack(directory: Path, destination: Path, values=None):
             "//!PARAM PTS\n//!TYPE DYNAMIC float\n//!MINIMUM -1\n//!MAXIMUM 10000000\n-1\n\n"
         )
         out.write("//!HOOK MAIN\n//!BIND HOOKED\n//!BIND KARAMASK\n//!BIND KARADATA\n")
+        if "time" in sizes and source_fps is not None:
+            # This FFmpeg job starts its local frame counter at the window origin.
+            if not math.isfinite(source_fps) or source_fps <= 0:
+                raise ValueError("invalid native preview frame rate")
+            out.write(f"#undef PTS\n#define PTS (item(1) + float(frame-1)/{source_fps:.12e})\n")
         out.write((directory / "scene.frag").read_text())

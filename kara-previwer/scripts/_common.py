@@ -27,12 +27,5 @@ def review_parser(
     return parser
 
 
-def frame_rate(value: str) -> int:
-    fps = int(value)
-    if not 1 <= fps <= 240:
-        raise argparse.ArgumentTypeError("frame rate must be 1 through 240")
-    return fps
-
-
 def print_json(value: object) -> None:
     print(json.dumps(value, ensure_ascii=False))

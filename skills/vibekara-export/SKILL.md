@@ -5,7 +5,7 @@ description: 从 Namioto 工程和模板或评审采用快照构建整曲 Hook�
 
 # 构建整曲 Hook 与视频
 
-按请求决定只交付 Hook 还是继续合成视频。默认视频规格为 **1920×1080、60 fps**。用户指定时采用目标规格。交付帧率用于生成 Hook 和视频，设计画布的比例应与 Hook 所叠加的画面一致。
+按请求决定只交付 Hook 还是继续合成视频。默认视频规格为 **1920×1080、60 fps**。用户指定时采用目标规格。视频合成时按交付帧率设置 FFmpeg，设计画布的比例应与 Hook 所叠加的画面一致。
 
 样式评审采用后，从快照重建整曲 Hook。快照保留模板、打轴输入、选值，以及可编辑方案采用时的完整组合。预览与交付可以按各自的帧率编译。[整曲工作流](../vibekara/SKILL.md#从素材到交付)
 
@@ -17,13 +17,43 @@ description: 从 Namioto 工程和模板或评审采用快照构建整曲 Hook�
 | `.nto` 和指定设计 | 在导出脚本中调用 [`load_nto()`](assets/import_nto.py)，将返回的 `Document` 交给模板。脚本定义样式、轨道、特效和输出格式。已为评审注册的模板可用 `--script TEMPLATE.py --template ID` 构建整曲。 |
 | 已采用快照 | 用 Python 运行 [rebuild_hook.py](../../kara-previwer/scripts/rebuild_hook.py) `APPROVED lyrics.hook`。重建沿用快照帧率，换解释器时加 `--python`。有采用事件但缺快照时，由评审阶段补齐。 |
 
+本地新版 kara-templater 默认导出连续时间 Hook，按播放器 PTS 求值。`--fps` 指定不可转译的 Python 动作和矩形回调的采样率，也供只有帧计数的 FFmpeg 宿主换算时间，例如 `--fps 30000/1001`。到达滤镜的视频应保持该帧率。使用早期发行版时沿用该编译器的导出格式。
+
 直接构建用 `--fps` 覆盖默认帧率，默认使用与预览一致的 `--offset-ms -100`（提前 100 ms 显示扫色，保证所见即所得），按需覆盖 `--offset-ms` 和 `--harmony-tracks`。采用方案改变交付帧率时，从同一采用事件保存对应帧率的新快照，然后重建。回放抽查首次入唱、声部交接、换行和实际字体覆盖。
 
 自定义导出见 README 的「进阶：从 Python 直接导出」。[工作流与组件](../../README.md#工作流与组件)
 
 ## 合成与续作
 
-用现有歌曲构建入口，或按 kara-templater 的 [Hook 播放指南](https://github.com/sitiyou/python-kara-templater/blob/main/docs/output/hook.md) 使用 FFmpeg 的 Vulkan/libplacebo 叠加。视频沿用原曲零点，先生成目标帧率和画幅的画面，再叠加同帧率的 Hook。只有音频时，优先用已确认的封面。用户未指定画面且无可用封面时，可用匹配画布比例的中性底色。
+用现有歌曲构建入口，或按 kara-templater 的 [Hook 播放指南](https://github.com/sitiyou/python-kara-templater/blob/main/docs/output/hook.md) 使用 FFmpeg 的 Vulkan/libplacebo 叠加。视频沿用原曲零点和对齐的原始素材。先生成目标帧率和画幅的画面，再叠加 Hook。只有音频时，优先用已确认的封面。用户未指定画面且无可用封面时，可用匹配画布比例的中性底色。
+
+### 默认用 GPU 编码视频
+
+合成新画面时默认用本机可用的 H.264 硬件编码器。复用歌曲脚本时也检查 `-c:v`。libplacebo 负责画字幕，视频编码器单独选择。已有成片只需更换音轨时继续用 `-c:v copy`。
+
+下面均从歌曲目录运行，假设 `aligned.mp4` 已按目标画幅和帧率准备好，`original.flac` 为对齐的原唱，`lyrics.hook` 为整曲字幕。示例输出 SDR BT.709；沿用工程已确认的色彩设置。可先在输出文件名前加 `-t 3` 并另存短片，验证本机驱动和 FFmpeg 能完成合成及编码。
+
+**Linux · Intel / AMD（VAAPI）**　按目标 GPU 选择 `/dev/dri/renderD*`。把 libplacebo 的 NV12 输出上传到选定的 VAAPI 设备。
+
+```sh
+ffmpeg -n -init_hw_device vaapi=enc:/dev/dri/renderD128 -filter_hw_device enc -i aligned.mp4 -i original.flac -map 0:v:0 -map 1:a:0 -vf "libplacebo=custom_shader_path=lyrics.hook:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=nv12,format=nv12,hwupload" -c:v h264_vaapi -qp 20 -c:a aac -b:a 320k -movflags +faststart output.mp4
+```
+
+**Windows / Linux · NVIDIA（NVENC）**
+
+```sh
+ffmpeg -n -init_hw_device vulkan=vk -filter_hw_device vk -i aligned.mp4 -i original.flac -map 0:v:0 -map 1:a:0 -vf "libplacebo=custom_shader_path=lyrics.hook:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=nv12" -c:v h264_nvenc -preset p5 -rc vbr -cq 19 -b:v 0 -c:a aac -b:a 320k -movflags +faststart output.mp4
+```
+
+**Windows · AMD / Intel**　使用上面同一条命令，按显卡替换从 `-c:v` 到 `-b:v 0` 的整段参数。AMD AMF 用 `-c:v h264_amf -quality quality -b:v 16M`，Intel Quick Sync 用 `-c:v h264_qsv -preset medium -global_quality 20`。
+
+**macOS · VideoToolbox**　叠加 Hook 需要带 libplacebo 的 FFmpeg 和可用的 Vulkan 实现（如 MoltenVK）。
+
+```sh
+ffmpeg -n -init_hw_device vulkan=vk -filter_hw_device vk -i aligned.mp4 -i original.flac -map 0:v:0 -map 1:a:0 -vf "libplacebo=custom_shader_path=lyrics.hook:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=nv12" -c:v h264_videotoolbox -allow_sw 0 -b:v 16M -c:a aac -b:a 320k -movflags +faststart output.mp4
+```
+
+用 `ffmpeg -encoders` 查看当前构建提供的编码器。硬件编码不可用时，可在 Vulkan 合成命令里用 `format=yuv420p` 替换 `format=nv12`，编码参数改为 `-c:v libx264 -preset fast -crf 16`，并在交付记录中注明回退。 [FFmpeg 编码器](https://ffmpeg.org/ffmpeg-codecs.html) · [libplacebo 滤镜](https://ffmpeg.org/ffmpeg-filters.html#libplacebo)
 
 伴奏版使用对齐后的同版官方伴奏。只有缺少同版官方伴奏时，才采用经素材阶段验收的分离伴奏。时钟一致时，复用原唱版的视频流并换入所选伴奏。
 

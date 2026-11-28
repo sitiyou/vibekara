@@ -16,7 +16,7 @@ import { componentValue, makeNode } from "./composition";
 import { Parameter, targets, title } from "./composition-fields";
 import { propertyKinds } from "./properties";
 import { MotionPreview } from "./preview-cards";
-import { occupants, placeEffect } from "./effect-placement";
+import { initialSlotValues, occupants, placeEffect } from "./effect-placement";
 import "./effect-editor.css";
 
 export const slotNames = {
@@ -424,7 +424,7 @@ export function EffectsPanel({
     const spec = {
       ...schema[activeNode.component],
       targets: schema[activeNode.component].targets.filter(
-        (id) => id !== "ruby" || scope?.ruby || activeNode.target === "ruby",
+        (id) => id !== "ruby" || scope?.ruby || activeNode.target === id,
       ),
     };
     return (
@@ -498,8 +498,11 @@ export function EffectsPanel({
           ([, spec]) => !spec.repeatable && spec.slot === category,
         );
 
-  const showRubyScope =
-    scope?.ruby && visible.some(([, spec]) => spec.targets.includes("ruby"));
+  const scopes = ["body", ...["ruby", "cue_icon"].filter(
+    id => (id !== "ruby" || scope?.ruby) && visible.some(([, spec]) => spec.targets.includes(id)),
+  )];
+
+  const selectedScope = scopes.includes(target) ? target : "body";
 
   return (
     <div className="fx-catalog">
@@ -515,13 +518,13 @@ export function EffectsPanel({
           />
         </label>
 
-        {showRubyScope && (
+        {scopes.length > 1 && (
           <div className="segmented segmented-sm" aria-label="字形效果作用对象">
-            {["body", "ruby"].map((id) => (
+            {scopes.map((id) => (
               <button
                 key={id}
                 type="button"
-                aria-pressed={id === target}
+                aria-pressed={id === selectedScope}
                 onClick={() => setTarget(id)}
               >
                 {targets[id]}
@@ -562,10 +565,11 @@ export function EffectsPanel({
       {visible.length ? (
         <ul className="fx-cards">
           {visible.map(([kind, spec]) => {
-            const scopeTarget = spec.targets.includes(target)
-              ? target
+            const scopeTarget = spec.targets.includes(selectedScope)
+              ? selectedScope
               : spec.targets[0];
-            const conflicts = occupants(items, schema, kind, scopeTarget);
+            const values = initialSlotValues(items, schema, kind, scopeTarget);
+            const conflicts = occupants(items, schema, kind, scopeTarget, null, values);
             const installed = conflicts.find(
               ({ node }) =>
                 node.component === kind && node.target === scopeTarget,
@@ -589,7 +593,8 @@ export function EffectsPanel({
               } else if (isTrialing) {
                 onSelectId("__trial__");
               } else {
-                onAudition({ ...makeNode(kind, spec), target: scopeTarget });
+                const node = makeNode(kind, spec);
+                onAudition({ ...node, target: scopeTarget, values: {...node.values, ...values} });
               }
             };
 

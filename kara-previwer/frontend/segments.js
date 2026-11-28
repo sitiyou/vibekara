@@ -2,11 +2,12 @@ import { materialValues, nativeFrame } from "./renderer";
 
 // A scheduler is scoped to one revision and one set of structural values.
 export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, direction, api, requestPreview, renderer, media,
-  canvas, fallback, present, redraw, status, active, resume, hookCache, keepPlaying }) {
+  canvas, fallback, present, redraw, status, active, resume, hookCache, keepPlaying, prepareWhole }) {
   const clip = proposal.clip, fps = clip.fps, width = clip.segment_frames;
   const count = Math.ceil(clip.duration * fps);
   const entries = new Map();
   let wanted = -1, showing = -1, lookahead = -1, serial = 0, stopped = false;
+  let whole = false, wholeTimer;
   const valid = () => !stopped && active();
   function requestHook(first, prefetch) {
     const key = geometry + ":" + first;
@@ -20,13 +21,13 @@ export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, d
         request.catch(() => hookCache.delete(key));
       }
       return request;
-    }, () => valid() && (first === wanted || (prefetch && first === wanted + width)), prefetch);
+    }, () => valid() && (first === wanted || (prefetch && first === wanted + width)), prefetch ? "lookahead" : "current");
   }
   function load(first, prefetch = false) {
     if (entries.has(first)) return entries.get(first);
     const promise = (async () => {
       const {hook} = await requestHook(first, prefetch);
-      if (!valid()) return;
+      if (!valid() || whole) return;
       if (!prefetch && first === wanted) prefetchNext(first);
       let activate;
       try {
@@ -45,6 +46,39 @@ export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, d
     if (lookahead === first || next >= count) return;
     lookahead = first;
     load(next, true).catch(() => {});
+  }
+  function show(entry, first, until, native, wholeClip = false) {
+    entry.activate?.();
+    const displayed = native?.values ?? currentSnapshot();
+    if (entry.activate) renderer().setParameters(materialValues(proposal, displayed.values, displayed.composition));
+    if (wholeClip) {
+      whole = true;
+      serial++;
+    }
+    showing = first;
+    canvas.hidden = !!native;
+    fallback.hidden = !native;
+    present({clip, hook: entry.hook, version: proposal.version, direction, ...displayed,
+      fallback: native?.video, mediaOffset: first / fps, frame: -1, until});
+    canvas.dataset.hook = entry.hook;
+    canvas.dataset.values = JSON.stringify(displayed.values);
+    status(native ? "原生分段预览" : "实时预览");
+    redraw();
+    if (resume.current) { resume.current = false; media.play().catch(() => {}); }
+  }
+  function scheduleWhole() {
+    if (!prepareWhole || wholeTimer !== undefined) return;
+    // Keep scrubbing on the available windows while this edit settles.
+    wholeTimer = setTimeout(async () => {
+      try {
+        const entry = await prepareWhole(valid);
+        if (!entry || !valid()) return;
+        show(entry, 0, count, undefined, true);
+        entries.clear();
+      } catch {
+        // Windows remain usable when the full scene exceeds a resource limit.
+      }
+    }, 1000);
   }
   async function switchTo(first) {
     const token = ++serial;
@@ -70,19 +104,8 @@ export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, d
         if (!native) return;
       }
       if (!valid() || token !== serial) return;
-      entry.activate?.();
-      const displayed = native?.values ?? currentSnapshot();
-      if (entry.activate) renderer().setParameters(materialValues(proposal, displayed.values, displayed.composition));
-      canvas.hidden = !!native;
-      fallback.hidden = !native;
-      showing = first;
-      present({clip, hook: entry.hook, version: proposal.version, direction, ...displayed,
-        fallback: native?.video, mediaOffset: first / fps, frame: -1, until: Math.min(first + width, count)});
-      canvas.dataset.hook = entry.hook;
-      canvas.dataset.values = JSON.stringify(displayed.values);
-      status(native ? "原生分段预览" : "实时预览");
-      redraw();
-      if (resume.current) { resume.current = false; media.play().catch(() => {}); }
+      show(entry, first, Math.min(first + width, count), native);
+      if (!native) scheduleWhole();
       for (const key of entries.keys()) if (Math.abs(key - first) > width) entries.delete(key);
     } catch (e) {
       if (valid() && token === serial) status(e.message);
@@ -90,11 +113,12 @@ export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, d
   }
   return {
     select(frame) {
+      if (whole) return true;
       const first = Math.floor(Math.min(count - 1, Math.max(0, frame)) / width) * width;
       if (first !== wanted) switchTo(first);
       if (!media.paused || resume.current) prefetchNext(first);
       return first === showing && first === wanted;
     },
-    stop() { stopped = true; serial++; },
+    stop() { stopped = true; serial++; clearTimeout(wholeTimer); },
   };
 }
