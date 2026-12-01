@@ -52,7 +52,8 @@ def main() -> None:
         else:
             scene = build(load_nto(args.project, **timing))
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        scene.export(args.output, fps=fps)
+        scene.fps = fps
+        scene.export(args.output)
     except (OSError, TypeError, ValueError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")
 

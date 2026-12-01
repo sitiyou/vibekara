@@ -103,11 +103,11 @@ class DeliveryTest(unittest.TestCase):
                 recipe.formats = ("hook",)
                 recipe.resolve.side_effect = dict
                 scene = build_scene.return_value
-                scene.export.side_effect = lambda output, **options: Path(output).write_text("timed")
+                scene.export.side_effect = lambda output: Path(output).write_text("timed")
                 rebuild(approved, root / "result.hook")
                 self.assertEqual(build_scene.call_args.args[2], {"size": 42})
-                _, options = scene.export.call_args
-                self.assertEqual(options, {"fps": 30, "start": 0, "duration": None})
+                self.assertEqual(scene.fps, 30)
+                scene.export.assert_called_once()
                 self.assertEqual((root / "result.hook").read_text(), "timed")
 
     def test_previous_recipe_imports_can_read_a_saved_project(self):
@@ -139,10 +139,10 @@ class DeliveryTest(unittest.TestCase):
             self.assertIsInstance(song, TemplateSong)
             self.assertEqual(song.tracks, {"line-1": 0, "line-2": 1})
             self.assertEqual([(line.chapter, line.style) for line in song.sources], [("0", "default"), ("1", "top")])
-            first, second = song.sources[0].lyrics.units[0].segments
-            self.assertAlmostEqual(first.timing.start, 0.9001)
-            self.assertAlmostEqual(second.timing.start, 1.9)
-            self.assertIsNotNone(first.ruby)
+            first, second = song.sources[0].units[0].segments
+            self.assertAlmostEqual(first.start, 0.9001)
+            self.assertAlmostEqual(second.start, 1.9)
+            self.assertIsNotNone(first.reading)
 
     def test_saved_ruby_notes_can_touch_within_namioto_tolerance(self):
         try:
@@ -162,10 +162,10 @@ class DeliveryTest(unittest.TestCase):
                         ),
                     ), saved)
                     song = load_project_song(saved, offset_ms=0)
-                    first, second = song.sources[0].lyrics.units[0].segments
-                    self.assertEqual(first.timing.end, second.timing.start)
-                    self.assertAlmostEqual(second.timing.start, second_start)
-                    self.assertAlmostEqual(second.timing.end, second_start + 0.1613)
+                    first, second = song.sources[0].units[0].segments
+                    self.assertEqual(first.end, second.start)
+                    self.assertAlmostEqual(second.start, second_start)
+                    self.assertAlmostEqual(second.end, second_start + 0.1613)
 
     def test_snapshot_keeps_timing_and_can_retry_a_failed_hook_build(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

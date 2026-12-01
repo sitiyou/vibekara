@@ -2,51 +2,47 @@
 
 import json
 import re
-import subprocess
 from pathlib import Path
 
 from .bundle import compiled, prepare, segment_clip, validate_values
-from .composition import normalize
 
 CATALOG = {
     "directions": "manifest paths in alternatives, same clip and clock",
-    "composition": "version 1; ordered groups of editable components on declared tracks",
     "presets": "title, description, values",
     "focus": "parameter names emphasized this round",
     "groups": "mapping from display title to parameter names",
     "percent_of": "mapping from integer percentage fields to integer size fields",
-    "fonts": "mapping from parameter name to ordered fontconfig family or full names",
+    "fonts": "mapping from parameter name to ordered font family names",
     "sample": "actual lyric excerpt used to preview fonts",
     "favorite": "saved template ID from preferences.py; supply target clip and compiler.project",
     "parameters": ["choice", "color", "bool", "int", "float", "text"],
 }
 
+_GENERIC_FAMILIES = frozenset({"sans-serif", "serif", "monospace", "cursive", "fantasy"})
+
 
 def resolve_font(name):
-    result = subprocess.check_output(
-        [
-            "fc-match",
-            "--format",
-            "%{family}\n%{fullname}\n%{postscriptname}\n%{style}\n%{index}",
-            "--",
-            name.replace("-", r"\-"),
-        ],
-        text=True,
-    )
-    if not result.strip():
+    """Resolve a font family name via kara-templater's pure-Rust fontdb registry."""
+    try:
+        from kara_templater import resolve_font as kt_resolve_font
+
+        face = kt_resolve_font(name)
+    except (ImportError, OSError, RuntimeError, ValueError):
         return None
-    family, full, ps, style, index = result.splitlines()
-    if name.casefold() in {
-        part.strip().casefold() for part in re.split("[,\n]", f"{family}\n{full}\n{ps}")
-    }:
-        return {
-            "family": family,
-            "fullname": full,
-            "postscript": ps,
-            "style": style,
-            "index": index,
-        }
-    return None
+    family = str(face.get("family", ""))
+    style = str(face.get("style", ""))
+    requested = name.strip().casefold()
+    if requested not in _GENERIC_FAMILIES and requested != family.strip().casefold():
+        return None
+    result = {
+        "family": family,
+        "fullname": f"{family} {style}".strip(),
+        "style": style,
+        "index": str(face.get("index", 0)),
+    }
+    if "path" in face:
+        result["path"] = str(face["path"])
+    return result
 
 
 def check_fonts(proposal, values):
@@ -116,15 +112,6 @@ def media_clock(clip):
 def verify_direction(session, reference, option):
     if media_clock(option["clip"]) != media_clock(reference["clip"]):
         raise ValueError("directions must share the reviewed clip")
-    if "composition" in reference or "composition" in option:
-        from .bundle import local_config
-
-        timing = {"project", "song_input", "krc", "midi", "offset_ms", "harmony_tracks", "wavetone", "track_style"}
-        if any("config" not in candidate for candidate in (reference, option)):
-            raise ValueError("editable directions require the same saved timing input")
-        base, alternative = (local_config(session, candidate) for candidate in (reference, option))
-        if any(base.get(field) != alternative.get(field) for field in timing):
-            raise ValueError("editable directions require the same saved timing input")
 
 
 def directions(session, manifest, inherited):
@@ -163,7 +150,7 @@ def revise(session, base, token, patch, directory=Path(".")):
         (
             e
             for e in session.events(0)
-            if e.get("token") == token and e["kind"] in {"feedback", "continue"}
+            if e.get("token") == token and e["kind"] == "feedback"
         ),
         None,
     )
@@ -179,7 +166,6 @@ def revise(session, base, token, patch, directory=Path(".")):
         "presets",
         "alternatives",
         "manifest",
-        "composition",
     }:
         raise ValueError("unknown revision field")
     patch = dict(patch)
@@ -203,11 +189,6 @@ def revise(session, base, token, patch, directory=Path(".")):
     validate_values(option, values)
     result = {k: v for k, v in option.items() if k not in {"directions", "version"}}
     result.update(patch, values=values)
-    if "composition" in result:
-        inherited_graph = event.get("composition", result["composition"])
-        result["composition"] = normalize(result, patch.get("composition", inherited_graph))
-    elif event.get("composition") is not None:
-        raise ValueError("继续方向需要支持组件组合的模板")
     if values != option["values"]:
         result["clip"] = media_clock(option["clip"])
     result["not_inherited"] = dropped
@@ -245,7 +226,7 @@ def save_package(session, option, values):
         "faces": option.get("faces", {}),
         "percent_of": option.get("percent_of", {}),
         "dependencies": list(
-            dict.fromkeys(["namioto", "kara-templater>=1.1.0,<2", *cfg.get("dependencies", [])])
+            dict.fromkeys(["namioto", "kara-templater>=2.0.0,<3", *cfg.get("dependencies", [])])
         ),
         "resources": cfg.get("resources", []),
     }

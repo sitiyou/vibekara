@@ -25,11 +25,11 @@ from .bundle import (
     editing_clip,
     local_config,
     native_preview,
+    portable_bundle,
     resource_path,
     segment_clip,
     validate_values,
 )
-from .composition import normalize, structural_composition
 from .preferences import Preferences
 from .proposals import check_fonts, decorate, reuse, save_package, selected
 from .store import Conflict, Session
@@ -48,30 +48,6 @@ def validate_capture_time(clip, index, time):
     elif math.isclose(time, start):
         return
     raise ValueError("capture timestamp differs from its frame number")
-
-
-@lru_cache(maxsize=64)
-def composition_details(root, version, direction):
-    session = Session(root)
-    revisions = session.state()["revisions"]
-    if not 1 <= version <= len(revisions):
-        raise ValueError("unknown version")
-    proposal = selected(revisions[version - 1], direction)
-    declared = proposal.get("composition_tracks", {})
-    if not declared:
-        return {"tracks": {}}
-    clip = proposal["clip"]
-    result = compile_job(
-        local_config(session, proposal), worker="metadata", inspect_tracks=True,
-        start=clip["start"], duration=clip["duration"], values=proposal["values"],
-        composition=structural_composition(proposal, proposal["composition"]),
-    )
-    present = result["tracks"]
-    details = result.get("details", {})
-    return {"tracks": {
-        key: {"label": label, **details.get(key, {})}
-        for key, label in declared.items() if present is not None and key in present
-    }}
 
 
 @lru_cache(maxsize=32)
@@ -138,9 +114,10 @@ def snapshot(session, data, width, height):
     return "assets/" + target.name
 
 
-@lru_cache(maxsize=1)
-def legacy_effect_previews():
-    return json.loads(Path(__file__).with_name("legacy-effect-previews.json").read_text(encoding="utf-8"))
+def wasm_asset_path(name: str) -> Path:
+    from kara_templater import wasm_assets_dir
+
+    return wasm_assets_dir() / name
 
 
 class ReviewServer(ThreadingHTTPServer):
@@ -215,44 +192,36 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 decorate(proposal, require_selected=False)
             check_fonts(proposal, values)
-            if "composition" in proposal:
-                published = proposal["composition"]
-                edited = normalize(proposal, data.get("composition", published))
-                proposal = {**proposal, "composition": edited, "published_composition": published}
-                if route == "draft":
-                    return self.respond(session.save_draft(
-                        version, data.get("direction", 0), data["revision"], values, edited,
-                    ))
-                if route in ("submit", "collection") and "composition" not in data:
-                    raise Conflict("需要提交当前预览的组件组合")
-            elif "composition" in data:
-                raise ValueError("当前方案没有可编辑的组件")
             # Agent only receives values actually rendered by this revision.
             clip = editing_clip(proposal, values)
             window = preview_window(
                 session, proposal, values, data.get("frame", clip.get("entry_frame", 0)),
-                whole=route == "render" and data.get("whole") is True,
+                whole=route in {"render", "scene"} and data.get("whole") is True,
                 presented=data.get("hook"),
             )
             segment = {**proposal, "clip": window}
             initial = segment_clip(clip, clip.get("entry_frame", 0))
-            unchanged_composition = structural_composition(proposal, proposal.get("composition")) == (
-                structural_composition(proposal, proposal.get("published_composition"))
-            )
-            if values == proposal.get("values", {}) and unchanged_composition and window == initial:
+            if route == "scene":
+                if "config" not in proposal:
+                    raise ValueError("fixed candidate")
+                bundle = portable_bundle(session, proposal, values)
+                hook = resource_path(segment, values)
+                return self.respond({"scene": bundle["scene"], "fonts": bundle["fonts"], "hook": hook})
+            if values == proposal.get("values", {}) and window == initial:
                 hook = proposal["hook"]
             elif "config" in proposal:
-                hook = compiled(
-                    session,
-                    segment,
-                    values,
-                    prefetch=route == "render" and data.get("prefetch") is True,
-                )
+                if route in {"submit", "collection"}:
+                    hook = resource_path(segment, values)
+                else:
+                    hook = compiled(
+                        session,
+                        segment,
+                        values,
+                        prefetch=route == "render" and data.get("prefetch") is True,
+                    )
             else:
                 raise ValueError("fixed candidate")
             if route == "collection":
-                if "composition" in proposal:
-                    raise ValueError("组合将随本次评审保存")
                 if data["hook"] != hook:
                     raise Conflict("preview is still compiling")
                 return self.respond(
@@ -270,14 +239,13 @@ class Handler(BaseHTTPRequestHandler):
             if route == "render":
                 return self.respond({"hook": hook})
             if route == "submit":
-                if data["hook"] != hook:
+                valid_hooks = {hook}
+                if "config" in proposal:
+                    valid_hooks.add(resource_path(proposal, values))
+                if data["hook"] not in valid_hooks:
                     raise Conflict("selected parameters have not been presented")
                 if {"kind", "id"} & data.keys():
                     raise ValueError("reserved event fields")
-                if "composition" in proposal:
-                    data["composition"] = proposal["composition"]
-                elif data["action"] == "continue":
-                    raise ValueError("当前方案没有可继续的组件组合")
                 for frame in data.get("frames", []):
                     revision = frame["version"]
                     if type(revision) != int or not 1 <= revision <= len(
@@ -287,10 +255,6 @@ class Handler(BaseHTTPRequestHandler):
                     design = selected(
                         state["revisions"][revision - 1], frame.get("direction", 0)
                     )
-                    if "composition" in design:
-                        design = {**design, "published_composition": design["composition"],
-                                  "composition": normalize(design, frame.get("composition"))}
-                        frame["composition"] = design["composition"]
                     clip = editing_clip(design, frame["values"])
                     validate_values(design, frame["values"])
                     if (frame["fps"], frame["start"], frame["clip"]) != (
@@ -300,14 +264,15 @@ class Handler(BaseHTTPRequestHandler):
                     ):
                         raise ValueError("capture clock differs from its clip")
                     validate_capture_time(clip, frame["frame"], frame["time"])
-                    if "composition" in design or "segment_frames" in clip:
+                    if "segment_frames" in clip:
                         capture_window = preview_window(
                             session, design, frame["values"], frame["frame"], presented=frame["hook"]
                         )
-                        expected = compiled(
-                            session, {**design, "clip": capture_window}, frame["values"]
-                        )
-                        if frame["hook"] != expected:
+                        expected_keys = {
+                            resource_path({**design, "clip": capture_window}, frame["values"]),
+                            resource_path(design, frame["values"]),
+                        }
+                        if frame["hook"] not in expected_keys:
                             raise Conflict("capture differs from rendered segment")
                     for mark in frame["marks"]:
                         if mark["type"] not in ("box", "point"):
@@ -325,16 +290,11 @@ class Handler(BaseHTTPRequestHandler):
                         )
                 return self.respond({"event": session.submit(data)})
             raise FileNotFoundError
-        if route in {"composition-tracks", "composition-details", "candidate-card"}:
+        if route == "candidate-card":
             query = parse_qs(url.query)
             version = int(query.get("version", ["0"])[0])
             direction = int(query.get("direction", ["0"])[0])
-            if route == "candidate-card":
-                return self.respond(candidate_card(session.root, version, direction))
-            details = composition_details(session.root, version, direction)
-            if route == "composition-tracks":
-                return self.respond({key: track["label"] for key, track in details["tracks"].items()})
-            return self.respond(details)
+            return self.respond(candidate_card(session.root, version, direction))
         if route == "state":
             state = session.state()
             if state["revisions"]:
@@ -349,11 +309,6 @@ class Handler(BaseHTTPRequestHandler):
             for revision in state["revisions"]:
                 for option in [revision, *revision.get("directions", [])]:
                     decorate(option, require_selected=False)
-                    if "component_schema" in option and not option.get("component_previews"):
-                        option["component_previews"] = {
-                            name: media for name, media in legacy_effect_previews().items()
-                            if name in option["component_schema"]
-                        }
             return self.respond(state)
         if route == "preferences":
             return self.respond(Preferences().read())
@@ -362,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
                 [
                     event
                     for event in session.events(0)
-                    if event["kind"] in ("feedback", "continue", "accept")
+                    if event["kind"] in ("feedback", "accept")
                 ]
             )
         if route == "events":
@@ -384,13 +339,27 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 time.sleep(0.5)
             return
-        if re.fullmatch(
-            r"assets/[a-f0-9]{64}(?:\.(?:png|jpeg|jpg|webp|ogg|wav|m4a|mp3|mp4|webm)|/(?:scene.frag|textures.json|KARA(?:MASK|DATA).bin))",
+        immutable = False
+        content_type = None
+        if route in {"wasm/kara_core.wasm", "wasm/wrapper.mjs"}:
+            name = route.removeprefix("wasm/")
+            path = wasm_asset_path(name)
+            immutable = True
+            content_type = (
+                "application/wasm"
+                if name.endswith(".wasm")
+                else "text/javascript; charset=utf-8"
+            )
+        elif re.fullmatch(
+            r"assets/[a-f0-9]{64}(?:\.(?:png|jpeg|jpg|webp|ogg|wav|m4a|mp3|mp4|webm|font|scene\.json)|/(?:scene.frag|textures.json|KARA(?:MASK|DATA).bin))",
             route,
         ):
             path = session.root / route
-        elif re.fullmatch(r"effect-previews/[a-z][a-z0-9-]*\.(?:jpg|mp4)", route):
-            path = Path(__file__).parent / route
+            immutable = route.endswith((".font", ".scene.json"))
+            if route.endswith(".scene.json"):
+                content_type = "application/json; charset=utf-8"
+            elif route.endswith(".font"):
+                content_type = "application/octet-stream"
         elif not route or re.fullmatch(r"ui/[\w.-]+", route):
             path = Path(__file__).with_name("web") / (route or "index.html")
         else:
@@ -413,8 +382,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(206 if header else 200)
             self.send_header(
                 "Content-Type",
-                mimetypes.guess_type(path)[0] or "application/octet-stream",
+                content_type or mimetypes.guess_type(path)[0] or "application/octet-stream",
             )
+            if immutable:
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
             self.send_header("Accept-Ranges", "bytes")
             if header:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{length}")

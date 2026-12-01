@@ -209,21 +209,7 @@ def template_song(
     track_style: Mapping[int, str] | None = None,
     colors: Mapping[int, str] | None = None,
 ) -> TemplateSong:
-    from kara_templater import (
-        BLACK,
-        WHITE,
-        DocumentLyrics,
-        DocumentText,
-        Lifetime,
-        LyricMapping,
-        LyricSegment,
-        LyricSource,
-        LyricUnit,
-        RubyText,
-        TextAppearance,
-        TextRun,
-        TimedTextSpan,
-    )
+    from kara_templater import LyricSegment, LyricSource, LyricUnit
 
     if type(offset_ms) is not int or not -2147483647 <= offset_ms <= 2147483647:
         raise ValueError("offset_ms must be an integer between -2147483647 and 2147483647")
@@ -249,37 +235,33 @@ def template_song(
             continue
         family = roles.get(line.track, "default")
         identity = f"line-{index + 1}"
-        appearance = TextAppearance(family, WHITE, WHITE, BLACK, BLACK, frozenset())
-        runs, units = [], []
+        parts, units = [], []
         offset = 0
         for unit in row.units:
             end = offset + len(unit.text)
-            runs.append(TextRun(unit.text, offset, end, appearance))
+            parts.append(unit.text)
             segments = []
             for segment in unit.segments:
-                reading = None
-                if segment.ruby:
-                    length = len(segment.ruby)
-                    run = TextRun(segment.ruby, 0, length, appearance)
-                    reading = RubyText(
-                        DocumentText(None, (), (run,), (), (), ()),
-                        (LyricMapping(0, length, 0, length),),
-                        "join" if unit.ruby_continuation or segments else "spill",
+                segments.append(
+                    LyricSegment(
+                        start=segment.start_ms / 1000,
+                        end=segment.end_ms / 1000,
+                        reading=segment.ruby or None,
+                        mode="join" if unit.ruby_continuation or segments else "spill",
                     )
-                clock = TimedTextSpan(offset, end, segment.start_ms / 1000, segment.end_ms / 1000, "k")
-                segments.append(LyricSegment(clock, offset, end, reading))
-            units.append(LyricUnit(offset, end, tuple(segments)))
+                )
+            units.append(LyricUnit(start=offset, end=end, segments=tuple(segments)))
             offset = end
-        body = DocumentText(None, (), tuple(runs), (), (), ())
-        lyrics = DocumentLyrics(body, body, (LyricMapping(0, offset, 0, offset),), tuple(units))
         sources.append(
-            LyricSource.from_lyrics(
-                identity,
-                lyrics,
+            LyricSource(
+                id=identity,
+                start=row.first / 1000,
+                end=max(row.first + 1, row.last) / 1000,
+                text="".join(parts),
+                units=tuple(units),
                 style=family,
                 actor=str(line.chapter),
                 chapter=str(line.chapter),
-                display=Lifetime(row.first / 1000, max(row.first + 1, row.last) / 1000),
             )
         )
         source_tracks[identity] = line.track

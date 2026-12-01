@@ -7,7 +7,7 @@ description: 从 Namioto 工程和模板或评审采用快照构建整曲 Hook�
 
 按请求决定只交付 Hook 还是继续合成视频。默认视频规格为 **1920×1080、60 fps**。用户指定时采用目标规格。视频合成时按交付帧率设置 FFmpeg，设计画布的比例应与 Hook 所叠加的画面一致。
 
-样式评审采用后，从快照重建整曲 Hook。快照保留模板、打轴输入、选值，以及可编辑方案采用时的完整组合。预览与交付可以按各自的帧率编译。[整曲工作流](../vibekara/SKILL.md#从素材到交付)
+样式评审采用后，从快照重建整曲 Hook。快照保留模板、打轴输入与采用的参数选值。预览与交付可以按各自的帧率编译。[整曲工作流](../vibekara/SKILL.md#从素材到交付)
 
 复用工程或采用快照指定的编译环境。首次缺少环境时，按[安装教程](../../INSTALL.md)配置共享 uv 环境。评审与导出都应加载同一份 Namioto 和 kara-templater。[验证编译环境](../../docs/preferences.md#验证字幕编译环境)
 
@@ -17,7 +17,7 @@ description: 从 Namioto 工程和模板或评审采用快照构建整曲 Hook�
 | `.nto` 和指定设计 | 在导出脚本中调用 [`load_nto()`](assets/import_nto.py)，将返回的 `Document` 交给模板。脚本定义样式、轨道、特效和输出格式。已为评审注册的模板可用 `--script TEMPLATE.py --template ID` 构建整曲。 |
 | 已采用快照 | 用 Python 运行 [rebuild_hook.py](../../kara-previwer/scripts/rebuild_hook.py) `APPROVED lyrics.hook`。重建沿用快照帧率，换解释器时加 `--python`。有采用事件但缺快照时，由评审阶段补齐。 |
 
-本地新版 kara-templater 默认导出连续时间 Hook，按播放器 PTS 求值。`--fps` 指定不可转译的 Python 动作和矩形回调的采样率，也供只有帧计数的 FFmpeg 宿主换算时间，例如 `--fps 30000/1001`。到达滤镜的视频应保持该帧率。使用早期发行版时沿用该编译器的导出格式。
+`kara-templater` 2.0 统一导出连续时间 Hook，按播放器 PTS 求值。`--fps` 供只有帧计数的 FFmpeg 宿主换算时间，例如 `--fps 30000/1001`。到达滤镜的视频应保持该帧率。
 
 直接构建用 `--fps` 覆盖默认帧率，默认使用与预览一致的 `--offset-ms -100`（提前 100 ms 显示扫色，保证所见即所得），按需覆盖 `--offset-ms` 和 `--harmony-tracks`。采用方案改变交付帧率时，从同一采用事件保存对应帧率的新快照，然后重建。回放抽查首次入唱、声部交接、换行和实际字体覆盖。
 
@@ -25,7 +25,7 @@ description: 从 Namioto 工程和模板或评审采用快照构建整曲 Hook�
 
 ## 合成与续作
 
-用现有歌曲构建入口，或按 kara-templater 的 [Hook 播放指南](https://github.com/sitiyou/python-kara-templater/blob/main/docs/output/hook.md) 使用 FFmpeg 的 Vulkan/libplacebo 叠加。视频沿用原曲零点和对齐的原始素材。先生成目标帧率和画幅的画面，再叠加 Hook。只有音频时，优先用已确认的封面。用户未指定画面且无可用封面时，可用匹配画布比例的中性底色。
+用现有歌曲构建入口，或按 kara-templater 的 [快速入门与 Hook 播放指南](https://github.com/sitiyou/python-kara-templater/blob/main/docs/getting-started.md) 使用 FFmpeg 的 Vulkan/libplacebo 叠加。视频沿用原曲零点和对齐的原始素材。先生成目标帧率和画幅的画面，再叠加 Hook。只有音频时，优先用已确认的封面。用户未指定画面且无可用封面时，可用匹配画布比例的中性底色。
 
 ### 默认用 GPU 编码视频
 

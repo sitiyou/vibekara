@@ -1,56 +1,115 @@
-import { materialValues, nativeFrame } from "./renderer";
+import { materialValues, nativeFrame, sameValues } from "./renderer";
 
 // A scheduler is scoped to one revision and one set of structural values.
-export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, direction, api, requestPreview, renderer, media,
-  canvas, fallback, present, redraw, status, active, resume, hookCache, keepPlaying, prepareWhole }) {
-  const clip = proposal.clip, fps = clip.fps, width = clip.segment_frames;
+export function segmentPlayer({
+  proposal,
+  snapshot,
+  currentSnapshot,
+  geometry,
+  direction,
+  api,
+  requestPreview,
+  wasmCompileWindow,
+  renderer,
+  media,
+  canvas,
+  fallback,
+  present,
+  redraw,
+  status,
+  active,
+  resume,
+  hookCache,
+  keepPlaying,
+  prepareWhole,
+}) {
+  const clip = proposal.clip,
+    fps = clip.fps,
+    width = clip.segment_frames;
   const count = Math.ceil(clip.duration * fps);
   const entries = new Map();
-  let wanted = -1, showing = -1, lookahead = -1, serial = 0, stopped = false;
-  let whole = false, wholeTimer;
+  let wanted = -1,
+    showing = -1,
+    lookahead = -1,
+    serial = 0,
+    stopped = false;
+  let whole = false,
+    wholeTimer;
   const valid = () => !stopped && active();
+
+  function windowBounds(first) {
+    const offset = first / fps;
+    let duration = Math.min(width, count - first) / fps;
+    if (clip.continuous && first + width >= count) {
+      duration = clip.duration - offset;
+    }
+    return { start: clip.start + offset, end: clip.start + offset + duration };
+  }
+
   function requestHook(first, prefetch) {
     const key = geometry + ":" + first;
     const hit = hookCache.get(key);
     if (hit) return hit;
-    return requestPreview(() => {
-      let request = hookCache.get(key);
-      if (!request) {
-        request = api("render", {version: proposal.version, direction, ...snapshot, frame: first, prefetch});
-        hookCache.set(key, request);
-        request.catch(() => hookCache.delete(key));
-      }
-      return request;
-    }, () => valid() && (first === wanted || (prefetch && first === wanted + width)), prefetch ? "lookahead" : "current");
+    return requestPreview(
+      () => {
+        let request = hookCache.get(key);
+        if (!request) {
+          if (wasmCompileWindow) {
+            const { start, end } = windowBounds(first);
+            request = wasmCompileWindow({ first, start, end, fps });
+          } else {
+            request = api("render", {
+              version: proposal.version,
+              direction,
+              ...snapshot,
+              frame: first,
+              prefetch,
+            });
+          }
+          hookCache.set(key, request);
+          request.catch(() => hookCache.delete(key));
+        }
+        return request;
+      },
+      () => valid() && (first === wanted || (prefetch && first === wanted + width)),
+      prefetch ? "lookahead" : "current",
+    );
   }
+
   function load(first, prefetch = false) {
     if (entries.has(first)) return entries.get(first);
     const promise = (async () => {
-      const {hook} = await requestHook(first, prefetch);
+      const result = await requestHook(first, prefetch);
       if (!valid() || whole) return;
       if (!prefetch && first === wanted) prefetchNext(first);
+      const { hook, packed } = result;
       let activate;
       try {
         const r = renderer();
-        activate = await r.prepare(hook, clip.background, clip.motion);
+        activate = packed
+          ? await r.preparePacked(hook, packed, clip.background, clip.motion)
+          : await r.prepare(hook, clip.background, clip.motion);
       } catch {}
       if (!valid()) return;
-      return {activate, hook};
+      return { activate, hook };
     })();
     entries.set(first, promise);
     promise.catch(() => entries.delete(first));
     return promise;
   }
+
   function prefetchNext(first) {
     const next = first + width;
     if (lookahead === first || next >= count) return;
     lookahead = first;
     load(next, true).catch(() => {});
   }
+
   function show(entry, first, until, native, wholeClip = false) {
     entry.activate?.();
     const displayed = native?.values ?? currentSnapshot();
-    if (entry.activate) renderer().setParameters(materialValues(proposal, displayed.values, displayed.composition));
+    if (entry.activate)
+      renderer().setParameters(materialValues(proposal, displayed.values));
     if (wholeClip) {
       whole = true;
       serial++;
@@ -58,14 +117,27 @@ export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, d
     showing = first;
     canvas.hidden = !!native;
     fallback.hidden = !native;
-    present({clip, hook: entry.hook, version: proposal.version, direction, ...displayed,
-      fallback: native?.video, mediaOffset: first / fps, frame: -1, until});
+    present({
+      clip,
+      hook: entry.hook,
+      version: proposal.version,
+      direction,
+      ...displayed,
+      fallback: native?.video,
+      mediaOffset: first / fps,
+      frame: -1,
+      until,
+    });
     canvas.dataset.hook = entry.hook;
     canvas.dataset.values = JSON.stringify(displayed.values);
-    status(native ? "原生分段预览" : "实时预览");
+    status(native ? "原生分段预览" : wasmCompileWindow ? "Wasm 实时预览" : "实时预览");
     redraw();
-    if (resume.current) { resume.current = false; media.play().catch(() => {}); }
+    if (resume.current) {
+      resume.current = false;
+      media.play().catch(() => {});
+    }
   }
+
   function scheduleWhole() {
     if (!prepareWhole || wholeTimer !== undefined) return;
     // Keep scrubbing on the available windows while this edit settles.
@@ -80,6 +152,7 @@ export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, d
       }
     }, 1000);
   }
+
   async function switchTo(first) {
     const token = ++serial;
     wanted = first;
@@ -87,7 +160,10 @@ export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, d
     // Cached chunks activate in a microtask, before the next paint.
     const timer = setTimeout(() => {
       if (!valid() || first !== wanted || token !== serial) return;
-      if (!keepPlaying && !media.paused) { resume.current = true; media.pause(); }
+      if (!keepPlaying && !media.paused) {
+        resume.current = true;
+        media.pause();
+      }
       if (keepPlaying) status("正在更新当前片段");
     }, 35);
     try {
@@ -96,29 +172,50 @@ export function segmentPlayer({ proposal, snapshot, currentSnapshot, geometry, d
       if (!valid() || token !== serial) return;
       let native;
       if (!entry.activate) {
-        if (!media.paused) { resume.current = true; media.pause(); }
-        native = await nativeFrame(fallback,
-          state => api("native", {version: proposal.version, direction, ...state, frame: first}),
-          currentSnapshot, () => valid() && token === serial,
-          (a, b) => a.values === b.values && a.composition === b.composition);
+        if (!media.paused) {
+          resume.current = true;
+          media.pause();
+        }
+        native = await nativeFrame(
+          fallback,
+          (state) =>
+            api("native", {
+              version: proposal.version,
+              direction,
+              ...state,
+              frame: first,
+            }),
+          currentSnapshot,
+          () => valid() && token === serial,
+          (a, b) => sameValues(a.values, b.values),
+        );
         if (!native) return;
       }
       if (!valid() || token !== serial) return;
       show(entry, first, Math.min(first + width, count), native);
       if (!native) scheduleWhole();
-      for (const key of entries.keys()) if (Math.abs(key - first) > width) entries.delete(key);
+      for (const key of entries.keys())
+        if (Math.abs(key - first) > width) entries.delete(key);
     } catch (e) {
       if (valid() && token === serial) status(e.message);
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
   return {
     select(frame) {
       if (whole) return true;
-      const first = Math.floor(Math.min(count - 1, Math.max(0, frame)) / width) * width;
+      const first =
+        Math.floor(Math.min(count - 1, Math.max(0, frame)) / width) * width;
       if (first !== wanted) switchTo(first);
       if (!media.paused || resume.current) prefetchNext(first);
       return first === showing && first === wanted;
     },
-    stop() { stopped = true; serial++; clearTimeout(wholeTimer); },
+    stop() {
+      stopped = true;
+      serial++;
+      clearTimeout(wholeTimer);
+    },
   };
 }

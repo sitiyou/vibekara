@@ -1,4 +1,4 @@
-"""Basic Hook recipe for direct builds and interactive review."""
+"""Basic kara-templater v2.0 Hook recipe for direct builds and interactive review."""
 
 from __future__ import annotations
 
@@ -6,13 +6,11 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from kara_templater import (
+    Color,
     Document,
-    KaraokeEffects,
-    KaraokeRows,
     Scene,
-    Style,
     Track,
-    build_lyric_scene,
+    WipeHighlight,
 )
 
 if TYPE_CHECKING:
@@ -20,31 +18,43 @@ if TYPE_CHECKING:
     from kara_previwer.timing import TemplateSong
 
 
-def build(document: Document, *, preview_interval: tuple[float, float] | None = None) -> Scene:
-    styles = tuple(
-        Style(name=name, fontname="sans-serif", fontsize=size)
-        for role in ("default", "top")
-        for name, size in ((role, 100), (role + "-furigana", 45))
-    )
-    effects = (KaraokeEffects(),)
-    tracks = (
-        Track(id="lead", source=lambda line: line.style != "top", styles=styles, effects=effects),
-        Track(
-            id="harmony",
-            source=lambda line: line.style == "top",
-            layout=KaraokeRows(anchor="top"),
-            styles=styles,
-            effects=effects,
-        ),
-    )
-    return build_lyric_scene(document, tracks=tracks, preview_interval=preview_interval)
+def build(document: Document) -> Scene:
+    lead = [line for line in document.lyric_sources if line.style != "top"]
+    harmony = [line for line in document.lyric_sources if line.style == "top"]
+    scene = Scene(width=document.width, height=document.height)
+    if lead:
+        scene.add(
+            Track(
+                source=lead,
+                font="sans-serif",
+                size=100.0,
+                ruby_size=45.0,
+                border=3.0,
+                highlight=WipeHighlight(color=Color.hex("#38bdf8")),
+                bpm=document.bpm,
+            )
+        )
+    if harmony:
+        scene.add(
+            Track(
+                source=harmony,
+                font="sans-serif",
+                size=88.0,
+                ruby_size=40.0,
+                border=2.5,
+                anchor="top",
+                highlight=WipeHighlight(color=Color.hex("#f472b6")),
+                bpm=document.bpm,
+            )
+        )
+    return scene
 
 
 def _build_review(song: TemplateSong, _values: Mapping[str, object]) -> Scene:
-    document = Document.create(
+    document = Document(
         width=1920, height=1080, lyric_sources=song.sources, bpm=song.bpm,
     )
-    return build(document, preview_interval=song.preview_interval)
+    return build(document)
 
 
 def register(registry: Registry) -> None:

@@ -31,7 +31,7 @@ def accepted_build(session):
     proposal = selected(state["revisions"][item["version"] - 1], item.get("direction", 0))
     if "config" not in proposal:
         raise ValueError("this precompiled review has no whole-song compiler")
-    return ({**proposal, "composition": item["composition"]} if "composition" in item else proposal), item
+    return proposal, item
 
 
 def snapshot(session, proposal, item, fps, destination):
@@ -49,8 +49,6 @@ def snapshot(session, proposal, item, fps, destination):
     }
     if proposal.get("clip", {}).get("continuous"):
         manifest["continuous"] = True
-    if "composition" in item:
-        manifest["composition"] = item["composition"]
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         root = Path(staging) / "snapshot"
@@ -95,7 +93,7 @@ def build_hook(config, source, values, fps: float, output: Path):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         staged = Path(tmp).resolve() / output.name
-        options = {"composition": source["composition"]} if "composition" in source else {}
+        options = {}
         if source.get("continuous") or source.get("clip", {}).get("continuous"):
             options["continuous"] = True
         result = compile_job(config, values=values, fps=fps, output=str(staged), **options)

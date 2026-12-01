@@ -13,13 +13,12 @@ import tempfile
 from pathlib import Path
 from threading import Lock, Thread
 
-from .composition import material_values, normalize, structural_composition
 from .hook import unpack
 
 SONG_INPUT_FILES = ("lyrics.krc", "vocal.mid", "song.json")
 LEGACY_SONG_FIELDS = ("krc", "midi", "wavetone", "offset_ms", "track_style", "colors")
 # Editable windows are regenerated when the Hook exporter changes its packing.
-_HOOK_CACHE_VERSION = 7
+_HOOK_CACHE_VERSION = 8
 
 
 def digest(path):
@@ -96,11 +95,7 @@ def editing_clip(proposal, values):
     """Keep the published whole-song hook seekable and compile edits near the playhead."""
     clip = proposal["clip"]
     width = clip.get("edit_segment_frames")
-    if width and (
-        cache_values(proposal, values) != cache_values(proposal, proposal["values"])
-        or structural_composition(proposal, proposal.get("composition"))
-        != structural_composition(proposal, proposal.get("published_composition", proposal.get("composition")))
-    ):
+    if width and cache_values(proposal, values) != cache_values(proposal, proposal["values"]):
         return {**clip, "segment_frames": width}
     return clip
 
@@ -128,23 +123,6 @@ def segment_clip(clip, frame):
     }
 
 
-def store_component_previews(previews, directory, store_file):
-    stored = {}
-    for component, media in previews.items():
-        card = {}
-        for field, suffix in (("poster", ".jpg"), ("src", ".mp4")):
-            filename = media.get(field)
-            if filename is not None:
-                if not re.fullmatch(r"[0-9]+" + re.escape(suffix), filename):
-                    raise ValueError("invalid compiler preview resource name")
-                card[field] = store_file(directory / filename)
-        if "src" in card and "startAt" in media:
-            card["startAt"] = media["startAt"]
-        if card:
-            stored[component] = card
-    return stored
-
-
 def prepare(session, manifest, inherited=None):
     proposal = json.loads(manifest.read_text())
     if "favorite" in proposal:
@@ -168,21 +146,9 @@ def prepare(session, manifest, inherited=None):
     if not proposal.get("template") or proposal["template"] == "default":
         raise ValueError("review requires an external template")
     if {
-        "config", "material_fields", "material_fields_allowed", "component_schema",
-        "component_previews", "compiler_stamp", "published_composition",
+        "config", "material_fields", "material_fields_allowed", "compiler_stamp", "portable",
     } & proposal.keys():
         raise ValueError("preview bindings and config are generated from the selected template")
-    editable = "composition" in proposal
-    if editable:
-        tracks = proposal.get("composition_tracks")
-        height = proposal.get("composition_height", 1080)
-        if (
-            "compiler" not in proposal or not isinstance(tracks, dict) or not tracks
-            or any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", key) or not isinstance(label, str)
-                   or not label.strip() for key, label in tracks.items())
-            or type(height) is not int or not 1 <= height <= 8192
-        ):
-            raise ValueError("组合需要源模板、脚本高度和可编辑轨道")
     if "compiler" not in proposal and proposal.get("parameters"):
         raise ValueError("editable parameters require a compiler")
     fields = proposal.setdefault("parameters", [])
@@ -299,37 +265,22 @@ def prepare(session, manifest, inherited=None):
         os.replace(f.name, configs / key)
         proposal["config"] = key
         local = resolve_config(session.root, config)
-        if editable:
-            with tempfile.TemporaryDirectory(dir=directory) as temporary:
-                preview_dir = os.getenv("KARA_TEMPLATER_COMPONENT_PREVIEWS")
-                schema = compile_job(
-                    local, describe=True, describe_composition=True, composition_height=height,
-                    component_preview_output=temporary,
-                    component_preview_directory=str(Path(preview_dir).resolve()) if preview_dir else None,
-                )
-                if "component_previews" in schema:
-                    schema["component_previews"] = store_component_previews(
-                        schema["component_previews"], Path(temporary), store_file,
-                    )
-        else:
-            schema = compile_job(local, describe=True)
+        schema = compile_job(local, describe=True)
         choices = {k: v for k, v in (inherited or {}).items() if k in schema["values"]}
         choices.update(proposal.get("values", {}))
         if choices:
             schema.update(compile_job(local, describe=True, values=choices))
-        supports_continuous = schema.pop("continuous_resources", False)
+        supports_continuous = schema.pop("continuous_resources", True)
         if clip.get("continuous") and not supports_continuous:
             raise ValueError("continuous preview requires a kara-templater build with continuous Hook support")
         clip["continuous"] = supports_continuous
         window = segment_clip(clip, entry)
         proposal.update(schema)
-        if editable:
-            proposal["composition"] = normalize(proposal, proposal["composition"])
         if proposal.pop("material_fields_allowed", False):
             proposal.update(compile_job(
                 local, material_fields=True, values=proposal["values"], shared_scene="preview",
-                composition=proposal.get("composition"),
             ))
+        proposal["portable"] = portable_bundle(session, proposal, proposal["values"])
         proposal["hook"] = compiled(
             session, {**proposal, "clip": window}, proposal["values"]
         )
@@ -381,7 +332,7 @@ def compile_job(config, *, worker=None, **options):
     key = (interpreter, lane)
     lock = _worker_locks[lane]
     scene_key = (
-        json.dumps([config, options["values"], options.get("composition")], sort_keys=True)
+        json.dumps([config, options["values"]], sort_keys=True)
         if shared_scene else None
     )
     cached_only = options.get("cached_only", False)
@@ -479,7 +430,7 @@ def _prepare_preview_scene(config, job):
         pass
 
 
-def _export_window(config, clip, values, output, *, prefetch, composition=None):
+def _export_window(config, clip, values, output, *, prefetch):
     job = {
         "values": values,
         "fps": clip["fps"],
@@ -488,8 +439,6 @@ def _export_window(config, clip, values, output, *, prefetch, composition=None):
         "output": str(output),
         "resources_output": True,
     }
-    if composition is not None:
-        job["composition"] = composition
     if "segment_frames" in clip:
         result = compile_job(config, **job, shared_scene="preview", cached_only=True)
         if result.get("miss"):
@@ -511,15 +460,56 @@ def resource_path(proposal, values):
     options = {"values": cache_values(proposal, values), "fps": clip["fps"]}
     if clip.get("continuous"):
         options["continuous"] = True
-    if "composition" in proposal:
-        options["composition"] = structural_composition(proposal, proposal["composition"])
     if "compiler_stamp" in proposal:
         options["compiler_stamp"] = proposal["compiler_stamp"]
-    digest = hashlib.sha256(json.dumps(
+    digest_hex = hashlib.sha256(json.dumps(
         [_HOOK_CACHE_VERSION, proposal["config"], options, clip["start"], clip["duration"]],
         sort_keys=True,
     ).encode()).hexdigest()
-    return "assets/" + digest
+    return "assets/" + digest_hex
+
+
+def portable_bundle(session, proposal, values):
+    """Export a browser-compilable portable_scene JSON + content-addressed font files."""
+    config = local_config(session, proposal)
+    if "compiler_stamp" in proposal:
+        config["compiler_stamp"] = proposal["compiler_stamp"]
+    cached_vals = cache_values(proposal, values)
+    key = hashlib.sha256(
+        json.dumps(
+            [_HOOK_CACHE_VERSION, "portable", proposal["config"], cached_vals, proposal.get("compiler_stamp")],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+    assets = session.root / "assets"
+    assets.mkdir(exist_ok=True)
+    scene_file = assets / f"{key}.scene.json"
+    manifest_file = assets / f"{key}.portable.json"
+    if manifest_file.is_file() and scene_file.is_file():
+        return json.loads(manifest_file.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(dir=assets) as tmp:
+        staged_scene = Path(tmp) / "scene.json"
+        result = compile_job(
+            config,
+            worker="metadata",
+            values=cached_vals,
+            portable_output=str(staged_scene),
+            font_dir=str(assets),
+        )
+        try:
+            os.replace(staged_scene, scene_file)
+        except OSError:
+            if not scene_file.is_file():
+                raise
+        bundle = {"scene": f"assets/{scene_file.name}", "fonts": result["fonts"]}
+        staged_manifest = Path(tmp) / "portable.json"
+        staged_manifest.write_text(json.dumps(bundle), encoding="utf-8")
+        try:
+            os.replace(staged_manifest, manifest_file)
+        except OSError:
+            if not manifest_file.is_file():
+                raise
+    return bundle
 
 
 def compiled(session, proposal, values, *, prefetch=False):
@@ -535,8 +525,6 @@ def compiled(session, proposal, values, *, prefetch=False):
             _export_window(
                 config, clip, cache_values(proposal, values), staging,
                 prefetch=prefetch,
-                **({"composition": structural_composition(proposal, proposal["composition"])}
-                   if "composition" in proposal else {}),
             )
             try:
                 os.rename(staging, target)
@@ -552,19 +540,22 @@ def native_preview(session, proposal, hook, values, *, thumbnail=False):
     from .hook import repack
 
     clip = proposal["clip"]
-    if not thumbnail and clip.get("fallback") and "composition" not in proposal and values == proposal.get("values", {}):
+    if not thumbnail and clip.get("fallback") and values == proposal.get("values", {}):
         return clip["fallback"]
     key = hashlib.sha256(
-        json.dumps(["candidate-card" if thumbnail else "song-clock", hook, values, clip, proposal.get("composition")], sort_keys=True).encode()
+        json.dumps(["candidate-card" if thumbnail else "song-clock", hook, values, clip], sort_keys=True).encode()
     ).hexdigest()
     target = session.root / "assets" / (key + ".webm")
     if not target.exists():
+        hook_dir = session.root / hook
+        if not hook_dir.is_dir() and "config" in proposal:
+            hook = compiled(session, proposal, values)
+            hook_dir = session.root / hook
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             directory = Path(tmp)
             source = directory / "scene.hook"
-            repack(session.root / hook, source, {
-                **{name: values[name] for name in proposal.get("material_fields", ())},
-                **material_values(proposal.get("composition")),
+            repack(hook_dir, source, {
+                name: values[name] for name in proposal.get("material_fields", ())
             }, source_fps=clip["fps"])
             fps = clip["fps"]
             if clip.get("motion"):

@@ -16,7 +16,7 @@
 
 - **自动对齐音画**：核对原唱、伴奏、歌词与画面是否属于同一录音版本并校准起点；缺伴奏或需人声轨时自动分离。
 - **多声部精准打轴**：支持主唱、和声、多角色分轨与日语汉字注音，输出可随时手工微调的工程文件。
-- **浏览器实时评审**：边听原曲边逐帧核对，实时调整字号、字体、配色与动效，或直接截帧框选画面问题交给 Agent 修订；拿不准风格时可选开启多方案比选与特效组件库自助组合。
+- **浏览器实时评审**：内置 `kara_core.wasm` 浏览器端编译渲染，边听原曲边逐帧核对，实时调整字号、字体、配色与动效，或直接截帧框选画面问题交给 Agent 修订；拿不准风格时可选开启多方案对比。
 - **GPU 高速渲染交付**：支持渐变扫色、导唱符、粒子与自定义着色器特效，预览与成片所见即所得，一键输出 1080p60 原唱与伴奏视频。
 
 <div align="center">
@@ -62,7 +62,7 @@ flowchart LR
 | --- | --- | --- |
 | **1. 素材与对齐** | 核对录音版本、校准音画起点、按需分离人声与伴奏 | `PyMSS` · [媒体准备](docs/media.md) |
 | **2. 歌词打轴** | 节拍对齐、读音与分轨标注，保存可编辑工程（`.nto`） | [Namioto](https://github.com/sitiyou/namioto) |
-| **3. 样式评审** | 浏览器实时试放与调参，支持可选多方向比选与组件库编辑 | [kara-previwer](kara-previwer/README.md) · [首轮评审](docs/first-review.md) |
+| **3. 样式评审** | 浏览器 Wasm 实时预览与调参，支持多方向对比与截帧批注 | [kara-previwer](kara-previwer/README.md) · [首轮评审](docs/first-review.md) |
 | **4. 导出成片** | 编译独立着色器并渲染 1080p60 原唱 / 伴奏视频 | [kara-templater](https://github.com/sitiyou/python-kara-templater) · [投稿指南](docs/publishing.md) |
 
 每首歌曲目录都会自动维护进度记录，随时可从任意阶段续作；本机素材库、字体习惯与模板收藏可保存在 [本地偏好](docs/preferences.md)。
@@ -79,17 +79,21 @@ flowchart LR
 需要自定义样式时，将 `skills/vibekara-export/assets` 加入 `sys.path` 后调用 [`load_nto()`](skills/vibekara-export/assets/import_nto.py)：
 
 ```python
-from kara_templater import KaraokeEffects, Style, Track, build_lyric_scene
+from kara_templater import Color, Scene, Track, WipeHighlight
 from import_nto import load_nto
 
-document = load_nto(
-    "song.nto",
-    harmony_tracks="1",
-    styles=(Style(name="default", fontname="sans-serif", fontsize=96),),
-)
-scene = build_lyric_scene(
-    document,
-    tracks=(Track(id="lyrics", effects=(KaraokeEffects(),)),),
+document = load_nto("song.nto", harmony_tracks="1")
+scene = Scene(width=document.width, height=document.height)
+scene.add(
+    Track(
+        source=document.lyric_sources,
+        font="sans-serif",
+        size=96.0,
+        ruby_size=44.0,
+        border=3.0,
+        highlight=WipeHighlight(color=Color.hex("#38bdf8")),
+        bpm=document.bpm,
+    )
 )
 scene.export("lyrics.hook")
 ```

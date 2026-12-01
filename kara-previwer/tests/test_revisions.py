@@ -1,67 +1,24 @@
+import base64
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
+import urllib.request
 import uuid
+import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Thread
 from unittest.mock import patch
 
-from kara_previwer.composition import material_values, normalize, structural_composition
+from kara_previwer.bundle import prepare
 from kara_previwer.proposals import check_fonts, decorate, revise, save_package
-from kara_previwer.store import Conflict, Session
+from kara_previwer.server import ReviewServer
+from kara_previwer.store import Session
 
 
 class RevisionTest(unittest.TestCase):
-    def test_composition_drafts_keep_handoff_immutable_across_independent_directions(self):
-        with tempfile.TemporaryDirectory() as directory:
-            session = Session.create(Path(directory), "song")
-            session.publish(0, {})
-            initial = {"version": 1, "groups": []}
-            changed = {"version": 1, "groups": [{"id": "ink"}]}
-            self.assertEqual(session.save_draft(1, 0, 0, {}, initial), {"revision": 1})
-            self.assertEqual(session.save_draft(1, 0, 0, {}, initial), {"revision": 1})
-            with self.assertRaisesRegex(Conflict, "另一个窗口"):
-                session.save_draft(1, 0, 0, {}, changed)
-            token = str(uuid.uuid4())
-            session.submit({
-                "token": token, "version": 1, "direction": 0, "action": "continue",
-                "composition": initial, "values": {},
-            })
-            session.save_draft(1, 0, 1, {}, changed)
-            session.save_draft(1, 1, 0, {}, initial)
-            session.publish(1, {}, token)
-            drafts = Session(session.root).state()["drafts"]
-            self.assertEqual(drafts["1:0"]["composition"], changed)
-            self.assertEqual(drafts["1:1"]["composition"], initial)
-            self.assertNotIn("2:0", drafts)
-            continued = [event for event in session.events(0) if event["kind"] == "continue"]
-            self.assertEqual(len(continued), 1)
-            self.assertEqual(continued[0]["composition"], initial)
-
-    def test_composition_bound_values_do_not_change_the_preview_cache(self):
-        field = {"kind": "number", "bounds": [1, 40], "default": 8, "live": True,
-                 "label": "Width", "unit": "px", "step": 0.1}
-        proposal = {
-            "composition_tracks": {"lead": "Main voice"},
-            "component_schema": {"scan": {"targets": ["track"], "repeatable": False,
-                                          "slot": "highlight", "parameters": {"width": field}}},
-            "parameters": [],
-        }
-
-        def graph(width):
-            return {"version": 1, "groups": [{
-                "id": "band", "label": "Front", "track": "lead", "components": [{
-                    "id": "scanner", "component": "scan", "values": {"width": width},
-                    "bindings": {"width": "band_width"}, "controls": {"width": {"bounds": [10, 25]}},
-                }],
-            }]}
-
-        first = normalize(proposal, graph(15))
-        second = normalize(proposal, graph(24))
-        self.assertEqual(material_values(first), {"band_width": 15})
-        self.assertEqual(material_values(second), {"band_width": 24})
-        self.assertEqual(structural_composition(proposal, first), structural_composition(proposal, second))
-        with self.assertRaisesRegex(ValueError, "允许范围"):
-            normalize(proposal, graph(29))
-
     def test_delta_uses_submitted_direction_and_values(self):
         with tempfile.TemporaryDirectory() as directory:
             session = Session.create(Path(directory), "song")
@@ -153,55 +110,185 @@ class RevisionTest(unittest.TestCase):
             self.assertEqual(Session(session.root).state()["version"], 2)
 
 
-def test_independent_gradient_phases_and_body_shake_survive_reopen(tmp_path):
+def test_end_to_end_v2_wasm_http_preview_compilation(tmp_path):
+    """Verify full ReviewServer -> /wasm/* + POST /scene -> Node kara_core.wasm -> unpackResources."""
     import pytest
 
-    templater = pytest.importorskip("kara_templater")
-    schema = templater.component_catalog()["components"]
-    proposal = {"composition_tracks": {"lead": "Lead"}, "component_schema": schema, "parameters": []}
-    nodes = [
-        {"id": "entry", "component": "entry-fade"},
-        {"id": "motion", "component": "shake", "target": "body", "values": {"amplitude": 12}},
-        {"id": "before", "component": "lyric-gradient", "values": {"phase": "waiting", "start": "002244"}},
-        {"id": "after", "component": "lyric-gradient", "values": {"phase": "sung", "start": "FF9933"}},
-    ]
-    candidate = {"version": 1, "groups": [
-        {"id": "lead", "track": "lead", "label": "Lead", "components": nodes},
-    ]}
-    if not hasattr(templater, "TemplateComponent"):
-        with pytest.raises(ValueError):
-            normalize(proposal, candidate)
-        return
-    graph = normalize(proposal, candidate)
-    session = Session.create(tmp_path, "composition")
-    session.publish(0, {})
-    session.save_draft(1, 0, 0, {}, graph)
-    assert normalize(proposal, Session(session.root).state()["drafts"]["1:0"]["composition"]) == graph
+    pytest.importorskip("kara_templater")
+    namioto_project = pytest.importorskip("namioto.project")
 
+    # 1. Create a real Namioto .nto project and v2.0 template script.
+    saved_nto = tmp_path / "song.nto"
+    namioto_project.save(
+        namioto_project.Project(
+            audio="clip.wav",
+            lyrics=namioto_project.Lyrics(text="京[きょう]の夜[よる]"),
+            notes=(
+                namioto_project.Note(0.5, 0.4, 60, 0),
+                namioto_project.Note(1.0, 0.4, 62, 0),
+                namioto_project.Note(1.5, 0.4, 64, 0),
+                namioto_project.Note(2.0, 0.4, 65, 0),
+                namioto_project.Note(2.5, 0.4, 67, 0),
+            ),
+        ),
+        saved_nto,
+    )
+    with wave.open(str(tmp_path / "clip.wav"), "wb") as sound:
+        sound.setparams((1, 1, 8000, 0, "NONE", ""))
+        sound.writeframes(bytes(4 * 8000))
+    (tmp_path / "cover.png").write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+    )
+    template_script = tmp_path / "recipe.py"
+    template_script.write_text(
+        """
+from kara_templater import Color, Scene, Track, WipeHighlight
+from namioto.params import Field
 
-def test_recipe_can_publish_its_component_and_rebuild_it(tmp_path):
-    import pytest
+def build(song, values):
+    scene = Scene(width=720, height=720)
+    scene.add(
+        Track(
+            source=song.sources,
+            font="sans-serif",
+            size=float(values["size"]),
+            ruby_size=24.0,
+            highlight=WipeHighlight(color=Color.hex("#" + values["accent"])),
+        )
+    )
+    return scene
 
-    if not hasattr(pytest.importorskip("kara_templater"), "TemplateComponent"):
-        pytest.skip("compiler has the built-in component catalog only")
-    from kara_previwer.compiler import run
-    from kara_previwer.templates import load_templates
-    from kara_templater import ComponentSelection, Track, compose_track
-
-    script = tmp_path / "recipe.py"
-    script.write_text("""
-from kara_templater import EffectComponent, Jump, LyricRule, TemplateComponent
-def build(song, values, *, composition): ...
-def leap(selection, values):
-    return LyricRule("character", "timing", Jump(12), compose=True)
 def register(registry):
-    registry.add(id="custom", title="Custom", semantic=True, build=build,
-                 components={"leap": TemplateComponent(EffectComponent("Leap", "effects", ("body",), True), leap)})
-""")
-    schema = run({"script": str(script), "template": "custom", "describe": True, "describe_composition": True,
-                  "composition_height": 720, "component_preview_directory": str(tmp_path),
-                  "component_preview_output": str(tmp_path)})
-    assert schema["component_schema"]["leap"]["targets"] == ("body",)
-    components = load_templates([script]).get("custom").components
-    track = compose_track(Track(id="main"), (ComponentSelection("my-leap", "leap", "body"),), components=components)
-    assert track.effects[-1].animation.height == 12
+    registry.add(
+        id="v2-wasm",
+        title="v2 Wasm Preview",
+        formats=("hook",),
+        semantic=True,
+        parameters=(
+            Field("size", "int", 56, "字号", low=24, high=120),
+            Field("accent", "color", "38BDF8", "强调色"),
+        ),
+        build=build,
+    )
+""",
+        encoding="utf-8",
+    )
+
+    # 2. Publish session via prepare() + start local ReviewServer on ephemeral port.
+    sessions_root = tmp_path / "sessions"
+    session = Session.create(sessions_root, "Wasm E2E")
+    manifest = tmp_path / "proposal.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "template": "v2-wasm",
+                "clip": {
+                    "id": "verse",
+                    "start": 0.0,
+                    "duration": 4.0,
+                    "fps": 60,
+                    "width": 720,
+                    "height": 720,
+                    "audio": "clip.wav",
+                    "background": "cover.png",
+                },
+                "compiler": {
+                    "python": sys.executable,
+                    "script": "recipe.py",
+                    "project": "song.nto",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    proposal = prepare(session, manifest)
+    assert "portable" in proposal
+    assert proposal["portable"]["fonts"]
+    session.publish(0, proposal)
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as executor,
+        ReviewServer(sessions_root, 0, executor) as server,
+    ):
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}/s/{session.root.name}/"
+
+            # Verify /wasm/wrapper.mjs and /wasm/kara_core.wasm are served with proper MIME types.
+            with urllib.request.urlopen(base + "wasm/kara_core.wasm") as resp:
+                assert resp.headers["Content-Type"] == "application/wasm"
+                wasm_bytes = resp.read()
+                assert wasm_bytes[:4] == b"\x00asm"
+            with urllib.request.urlopen(base + "wasm/wrapper.mjs") as resp:
+                assert "javascript" in resp.headers["Content-Type"]
+                wrapper_src = resp.read().decode("utf-8")
+                assert "loadCore" in wrapper_src
+
+            # Verify POST /scene with edited parameter returns portable scene + deduplicated fonts.
+            req = urllib.request.Request(
+                base + "scene",
+                data=json.dumps(
+                    {
+                        "version": 1,
+                        "direction": 0,
+                        "values": {"size": 68, "accent": "F472B6"},
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as resp:
+                scene_reply = json.loads(resp.read().decode("utf-8"))
+            assert scene_reply["scene"].startswith("assets/")
+            assert scene_reply["scene"].endswith(".scene.json")
+            assert scene_reply["fonts"]
+            assert scene_reply["hook"].startswith("assets/")
+
+            # Verify Node.js can fetch from HTTP server, run wrapper.mjs + kara_core.wasm,
+            # and unpack with frontend/wasm-compiler.js's unpackResources().
+            frontend_helper = (
+                Path(__file__).resolve().parents[1] / "frontend" / "wasm-compiler.js"
+            )
+            check_mjs = tmp_path / "e2e_wasm.mjs"
+            check_mjs.write_text(
+                f"""
+import {{ unpackResources }} from {json.dumps(frontend_helper.as_uri())};
+const base = {json.dumps(base)};
+const wrapperText = await (await fetch(base + "wasm/wrapper.mjs")).text();
+const mod = await import("data:text/javascript;base64," + Buffer.from(wrapperText).toString("base64"));
+const wasmBytes = await (await fetch(base + "wasm/kara_core.wasm")).arrayBuffer();
+const core = await mod.loadCore(wasmBytes);
+const sceneInfo = {json.dumps(scene_reply)};
+const sceneJson = await (await fetch(base + sceneInfo.scene)).json();
+const faces = [];
+for (const f of sceneInfo.fonts) {{
+  const bytes = new Uint8Array(await (await fetch(base + f.url)).arrayBuffer());
+  faces.push(new core.FontFace(bytes, f.index));
+}}
+const prepared = new core.PreparedScene(sceneJson, faces);
+faces.forEach((f) => f.close());
+const packed = prepared.compile({{ start: 0.0, end: 4.0, sourceFps: 60.0 }}, true);
+const {{ meta, frag, mask, data }} = unpackResources(packed);
+if (!meta.KARAMASK || !meta.KARADATA || !meta.time) {{
+  throw new Error("Missing expected unpacked metadata: " + JSON.stringify(meta));
+}}
+if (!frag.includes("karaSceneAt") || mask.byteLength < 1 || data.length < 4) {{
+  throw new Error("Invalid unpacked GPU resources");
+}}
+prepared.close();
+""",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["node", str(check_mjs)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert proc.returncode == 0, proc.stderr
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
