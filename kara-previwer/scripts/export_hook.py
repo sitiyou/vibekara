@@ -5,7 +5,7 @@ from pathlib import Path
 
 from _common import print_json, review_parser
 from kara_previwer.bundle import local_config
-from kara_previwer.delivery import accepted_build, build_hook, delivery_rate, snapshot
+from kara_previwer.delivery import accepted_build, build_hook, delivery_rate, reviewed_fonts, snapshot
 from kara_previwer.store import Session
 
 
@@ -28,6 +28,7 @@ def main() -> None:
             item["values"],
             fps,
             args.output,
+            reviewed=reviewed_fonts(session, proposal, item["values"]),
         )
     except ValueError as error:
         parser.error(str(error))

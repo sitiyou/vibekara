@@ -88,7 +88,7 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 ## 候选与差量修订
 
-用 [catalog.py](scripts/catalog.py) 查询声明字段。同一模板的预设使用 `presets`。首轮需比较不同模板时，主 manifest 加入 `"alternatives": ["quiet.json", "particles.json"]`，各 manifest 提供自己的模板、参数、`title` 与 `summary`，以及相同音频、背景和时间区间。用 `sample` 提供本曲歌词，`fonts` 按字段列出候选字体的准确族名（由 `kara-templater` 内置的纯 Rust `fontdb` 跨平台解析，无需 `fc-match`）。
+用 [catalog.py](scripts/catalog.py) 查询声明字段。同一模板的预设使用 `presets`。首轮需比较不同模板时，主 manifest 加入 `"alternatives": ["quiet.json", "particles.json"]`，各 manifest 提供自己的模板、参数、`title` 与 `summary`，以及相同音频、背景和时间区间。用 `sample` 提供本曲歌词，`fonts` 按字段列出候选族名、字体全名、PostScript 名或 `sans-serif` 等通用名。发布时由 kara-templater 校验名称；具体名称只命中回退字体时，错误会列出实际字面。采用快照保存评审场景使用的字体文件和字库索引，重建时按轨道复用正文字体、注音字体和缺字回退字面。
 
 ```json
 {

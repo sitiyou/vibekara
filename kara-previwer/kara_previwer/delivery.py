@@ -6,7 +6,8 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
-from .bundle import compile_job, local_config, resolve_config
+from .bundle import compile_job, local_config, portable_bundle, resolve_config
+from .compiler import font_layers
 from .proposals import check_fonts, selected
 
 
@@ -34,6 +35,21 @@ def accepted_build(session):
     return proposal, item
 
 
+def reviewed_fonts(session, proposal, values):
+    if not proposal.get("portable"):
+        return None
+    bundle = portable_bundle(session, proposal, values)
+    scene = json.loads((session.root / bundle["scene"]).read_text(encoding="utf-8"))
+    layers = [
+        {"kind": kind, "stacks": {k: layer[k] for k in ("fonts", "rubyFonts") if k in layer}}
+        for kind, layer in font_layers(scene["draws"])
+    ]
+    return {"layers": layers, "fonts": [
+        {"path": str(session.root / face["url"]), "index": face["index"]}
+        for face in bundle["fonts"]
+    ]}
+
+
 def snapshot(session, proposal, item, fps, destination):
     config = local_config(session, proposal)
     manifest = {
@@ -53,6 +69,15 @@ def snapshot(session, proposal, item, fps, destination):
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         root = Path(staging) / "snapshot"
         root.mkdir()
+        reviewed = reviewed_fonts(session, proposal, item["values"])
+        if reviewed is not None:
+            for face in reviewed["fonts"]:
+                path = Path(face["path"])
+                relative = Path("fonts") / path.name
+                (root / relative).parent.mkdir(exist_ok=True)
+                shutil.copyfile(path, root / relative)
+                face["path"] = str(relative)
+            manifest["reviewed_fonts"] = reviewed
         files = [("script", "recipe/template.py")]
         if "project" in config:
             files.append(("project", "song.nto"))
@@ -87,13 +112,14 @@ def snapshot(session, proposal, item, fps, destination):
     return {key: manifest[key] for key in ("session", "token", "version", "direction", "fps")}
 
 
-def build_hook(config, source, values, fps: float, output: Path):
+def build_hook(config, source, values, fps: float, output: Path, *, reviewed=None):
     """Publish the complete Hook and preserve the previous file on build failure."""
-    check_fonts(source, values)
+    if reviewed is None:
+        check_fonts(source, values)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         staged = Path(tmp).resolve() / output.name
-        options = {}
+        options = {"reviewed_fonts": reviewed} if reviewed is not None else {}
         if source.get("continuous") or source.get("clip", {}).get("continuous"):
             options["continuous"] = True
         result = compile_job(config, values=values, fps=fps, output=str(staged), **options)
@@ -106,4 +132,8 @@ def rebuild(root: Path, output: Path, python: str | None = None):
     config = resolve_config(root.resolve(), manifest["config"])
     if python:
         config["python"] = python
-    return build_hook(config, manifest, manifest["values"], manifest["fps"], output)
+    reviewed = manifest.get("reviewed_fonts")
+    if reviewed is not None:
+        for face in reviewed["fonts"]:
+            face["path"] = str(root / face["path"])
+    return build_hook(config, manifest, manifest["values"], manifest["fps"], output, reviewed=reviewed)

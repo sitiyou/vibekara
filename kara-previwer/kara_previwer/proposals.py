@@ -18,11 +18,10 @@ CATALOG = {
     "parameters": ["choice", "color", "bool", "int", "float", "text"],
 }
 
-_GENERIC_FAMILIES = frozenset({"sans-serif", "serif", "monospace", "cursive", "fantasy"})
-
-
 def resolve_font(name):
-    """Resolve a font family name via kara-templater's pure-Rust fontdb registry."""
+    """Keep the requested name separate from the face picked for the default weight."""
+    if not isinstance(name, str) or not name.strip():
+        return None
     try:
         from kara_templater import resolve_font as kt_resolve_font
 
@@ -31,10 +30,14 @@ def resolve_font(name):
         return None
     family = str(face.get("family", ""))
     style = str(face.get("style", ""))
-    requested = name.strip().casefold()
-    if requested not in _GENERIC_FAMILIES and requested != family.strip().casefold():
-        return None
+    match = face.get("match")
+    if match is None:
+        # Older wheels expose the selected face but omit name-match metadata.
+        names = (family, "sans", "sans-serif", "system-ui",
+                 "serif", "mono", "monospace", "cursive", "fantasy")
+        match = "legacy" if name.casefold() in {n.casefold() for n in names} else "fallback"
     result = {
+        "match": match,
         "family": family,
         "fullname": f"{family} {style}".strip(),
         "style": style,
@@ -48,25 +51,25 @@ def resolve_font(name):
 def check_fonts(proposal, values):
     for field, options in proposal.get("fonts", {}).items():
         face = resolve_font(values[field])
-        expected = proposal.get("faces", {}).get(values[field])
-        if values[field] not in options or not face or (expected and expected != face):
-            available = [name for name in options if resolve_font(name)]
+        if not face or face["match"] == "fallback" or values[field] not in options:
+            available = [name for name in options if (choice := resolve_font(name)) and choice["match"] != "fallback"]
+            fallback = f"。实际回退到 {face['fullname']}" if face and face["match"] == "fallback" else ""
             raise ValueError(
-                f"字体不可用，请重新选择 {field}（{values[field]}）。候选：{', '.join(available) or '请安装所需字体'}"
+                f"字体不可用，请重新选择 {field}（{values[field]}）{fallback}。候选：{', '.join(available) or '请安装所需字体'}"
             )
 
 
 def refresh_fonts(p):
-    """Resolve current choices without discarding the published face identity."""
+    """List available names and report their current default faces for display."""
     fields = {f["name"] for f in p.get("parameters", [])}
     for field, options in p.get("fonts", {}).items():
         if field not in fields or not isinstance(options, list):
             raise ValueError("invalid fonts field")
-        faces = p.setdefault("faces", {})
         available = []
         for name in options:
             face = resolve_font(name)
-            if face and face == faces.setdefault(name, face):
+            if face and face["match"] != "fallback":
+                p.setdefault("faces", {})[name] = face
                 available.append(name)
         p["fonts"][field] = available
 

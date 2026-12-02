@@ -110,6 +110,51 @@ class DeliveryTest(unittest.TestCase):
                 scene.export.assert_called_once()
                 self.assertEqual((root / "result.hook").read_text(), "timed")
 
+    def test_snapshot_rebuild_uses_reviewed_font_bytes_and_indices(self):
+        import sys
+
+        from kara_templater import Scene, TextDraw, Vec2, compile_hook
+        from kara_previwer.compiler import _store_font_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = Session.create(root / "state", "fonts")
+            assets = session.root / "assets"
+            assets.mkdir()
+            (assets / "project.nto").touch()
+            (assets / "template.py").touch()
+            (session.root / "configs").mkdir()
+            config = {"script": "assets/template.py", "project": "assets/project.nto", "python": sys.executable}
+            (session.root / "configs" / "config").write_text(json.dumps(config))
+
+            def scene(font):
+                return Scene().add(TextDraw("Sample", 0, 1, Vec2(20, 20), font=font, bold=True))
+
+            portable, faces = scene("sans-serif").export_portable()
+            (assets / "scene.json").write_text(json.dumps(portable))
+            bundle = {"scene": "assets/scene.json", "fonts": [
+                {"url": _store_font_bytes(assets, f.data), "index": f.index} for f in faces
+            ]}
+            proposal = {"config": "config", "portable": bundle}
+            item = {"token": "test", "version": 1, "values": {}}
+            saved = root / "snapshot"
+            with patch("kara_previwer.delivery.portable_bundle", return_value=bundle):
+                snapshot(session, proposal, item, 30, saved)
+            for asset in assets.glob("*.font"):
+                asset.unlink()
+
+            def compile_fixture(config, *, reviewed_fonts, fps, output, **kwargs):
+                from kara_previwer.compiler import export_with_reviewed_fonts
+
+                export_with_reviewed_fonts(scene("unavailable-at-rebuild"), reviewed_fonts, output, fps)
+
+            with patch("kara_previwer.delivery.compile_job", side_effect=compile_fixture):
+                rebuild(saved, root / "saved.hook")
+                self.assertEqual((root / "saved.hook").read_bytes(), compile_hook({**portable, "sourceFps": 30}, fonts=faces))
+                next((saved / "fonts").glob("*.font")).write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "font data changed"):
+                    rebuild(saved, root / "saved.hook")
+
     def test_previous_recipe_imports_can_read_a_saved_project(self):
         try:
             from kara_previwer.compiler import load_project_song, load_recipe

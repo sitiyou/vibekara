@@ -133,6 +133,35 @@ def _store_font_bytes(font_dir: Path, data: bytes) -> str:
     return f"assets/{key}.font"
 
 
+def font_layers(draws):
+    """Yield the text-bearing layers in portable scene order, including nested groups."""
+    for draw in draws:
+        for kind in ("track", "text"):
+            if kind in draw:
+                yield kind, draw[kind]
+        if "group" in draw:
+            yield from font_layers(draw["group"]["draws"])
+
+
+def export_with_reviewed_fonts(scene, reviewed, output, fps):
+    from kara_templater import FontSource, compile_hook
+
+    payload = scene.to_portable()
+    for (kind, layer), saved in zip(font_layers(payload["draws"]), reviewed["layers"], strict=True):
+        if kind != saved["kind"]:
+            raise ValueError("Reviewed font layers differ from the template")
+        layer.update(saved["stacks"])
+    fonts = []
+    for entry in reviewed["fonts"]:
+        path = Path(entry["path"])
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != path.stem:
+            raise ValueError(f"Reviewed font data changed: {path.name}")
+        fonts.append(FontSource(data, entry["index"]))
+    payload["sourceFps"] = fps
+    Path(output).write_bytes(compile_hook(payload, fonts=fonts))
+
+
 def _export_scene(scene, prepared, output, *, fps, start, duration, resources_output):
     end = None if duration is None else start + duration
     if prepared is not None:
@@ -221,6 +250,9 @@ def run(job, *, prepared_song=None):
             )
         scene = build_scene(recipe, song, values)
         prepared = None
+    if job.get("reviewed_fonts") is not None:
+        export_with_reviewed_fonts(scene, job["reviewed_fonts"], job["output"], job["fps"])
+        return {"values": values}
     _export_scene(
         scene,
         prepared,

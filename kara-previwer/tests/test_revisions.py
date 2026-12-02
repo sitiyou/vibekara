@@ -55,13 +55,32 @@ class RevisionTest(unittest.TestCase):
             self.assertNotIn("fallback", result["clip"])
             self.assertEqual(session.state()["version"], 2)
 
+    def test_publish_accepts_aliases_and_generics_and_reports_unrequested_fallback(self):
+        names = {"Full Bold": ("Family", "B", "alias"), "system-ui": ("System", "Book", "generic"),
+                 "typo": ("System", "Book", "fallback")}
+
+        def lookup(name):
+            family, style, match = names[name]
+            return {"family": family, "style": style, "match": match}
+
+        p = {"parameters": [{"name": "font", "kind": "text"}],
+             "values": {"font": "Full Bold"}, "fonts": {"font": list(names)}}
+        with patch("kara_templater.resolve_font", side_effect=lookup):
+            decorate(p)
+            self.assertEqual(p["values"]["font"], "Full Bold")
+            self.assertEqual(p["fonts"]["font"], ["Full Bold", "system-ui"])
+            names["system-ui"] = ("Other system face", "Book", "generic")
+            check_fonts(p, {"font": "system-ui"})
+            with self.assertRaisesRegex(ValueError, "实际回退到 System Book"):
+                check_fonts(p, {"font": "typo"})
+
     def test_font_removed_after_publish(self):
         p = {
             "parameters": [{"name": "font", "kind": "text"}],
             "values": {"font": "A"},
             "fonts": {"font": ["A", "B"]},
         }
-        faces = {"A": {"fullname": "A Regular"}, "B": {"fullname": "B Regular"}}
+        faces = {"A": {"fullname": "A Regular", "match": "family"}, "B": {"fullname": "B Regular", "match": "family"}}
         with patch("kara_previwer.proposals.resolve_font", side_effect=faces.get):
             decorate(p)
             del faces["A"]
