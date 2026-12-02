@@ -30,3 +30,29 @@
 ## 发布前验证
 
 用实际画面检查每套首屏方案的入唱、换行、长音和退场，从曲中再抽查最长一句和颜色最难读的画面。验证几个方向在相同片段里确实可区分，并且都能重建整曲。把浏览器链接、推荐时间点和各套的主要差别交给用户，收到采用后再按快照导出。[评审操作](../skills/kara-previwer/SKILL.md)
+
+### 试编与布局检查
+
+从 vibekara 仓库根目录运行，用方案的 `compiler.python` 替换下面的 `python`，填入工程、模板和已注册的候选 ID。试编非默认选值时，每项传一个 `--set KEY=VALUE`；时间偏移与和声渠道沿用方案设置。
+
+```sh
+python skills/vibekara-export/assets/render_hook.py song.nto candidate.hook --script template.py --template basic
+```
+
+需要读布局数据时，把仓库的 `kara-previwer/` 加入当前脚本的模块搜索路径。下面沿用试编时的加载方式。`recipe.resolve({})` 使用注册时的默认值，检查调参后的候选时传入该候选的 `values`。
+
+```python
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path("kara-previwer").resolve()))
+from kara_previwer.templates import load_templates
+from kara_previwer.timing import load_project_song
+
+song = load_project_song("song.nto", offset_ms=-100, harmony_tracks="")
+recipe = load_templates([Path("template.py")]).get("basic")
+scene = recipe.build(song, recipe.resolve({}))
+print(scene.layout()["conflicts"])
+```
+
+整曲写文件用 `scene.export(path)`。只查一个时间段时，先用 `with scene.prepare() as prepared:`，再调用 `prepared.export_hook(start=..., end=...)` 取得该段的 Hook 字节。查询对象和参数时，采用与 `compiler.python` 所加载版本对应的参考或示例，遇到签名差异可用该解释器的 `inspect.signature` 核对具体类或方法。[场景方法](../deps/kara-templater/docs/reference/scenes.md) · [分段导出示例](../deps/kara-templater/examples/prepared_preview.py) · [扫色与 Scanline 示例](../deps/kara-templater/examples/basic_wipe.py)

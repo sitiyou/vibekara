@@ -39,6 +39,17 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 - `create_session.py` 在 Codex 中会尝试绑定当前线程，服务通过本机 `codex queue --resume` 投递反馈。唤醒警告写入服务日志。旧会话可在原线程用 `connect_codex.py SESSION` 补接。隔离测试时给创建脚本传 `--no-notify`。
 - `snapshot.py` 保存采用版本、完整选值、模板资源和打轴数据。默认交付帧率是 60，可用 `--fps` 覆盖。相同快照可以重试。不同构建使用不同目录。`rebuild_hook.py` 从快照重建整曲 Hook，可用 `--python` 指向新的编译环境。当前会话也可以用 `export_hook.py SESSION lyrics.hook` 直接生成整曲 Hook。`kara-templater` 2.0 默认生成连续时间 Hook；使用只提供帧计数的宿主时，设置 `--fps 30000/1001` 等实际输入帧率。
 
+### 聊天确认采用
+
+用户在聊天中明确说“没问题，导出”时，先用 `session_state.py SESSION` 核对这句话对应的版本、候选和完整 `values`。已发布方案的选值在 `revisions[version - 1]` 中，候选编号 0 指主方案，编号 1 起对应其 `directions`。如果用户确认的是某次已提交的调参，用那条反馈事件的 `version`、`direction` 和 `values`。新修订已经继承反馈时，以用户确认的新修订为准。
+
+已有匹配的 `accepted` token 时直接保存快照。若 `accepted` 为空，可在原评审页选中已确认的版本和候选，核对控件选值后代为点击「采用这版」。使用本地 API 时，向原会话的 `POST /s/<sid>/submit` 提交同一选择。
+
+- 确认的是已发布候选时，从该候选取 `values`、`hook`、`clip.id`，用 `clip.entry_frame`（省略时为 0）作为 `frame`。确认的是已提交的调参时，从对应反馈取 `values`、`hook`、`clip` 和 `frame`。
+- 用 JSON 发送 `action: "accept"`、新 UUID `token`、核对时的会话版本 `base`、所选 `version` 和 `direction`，以及上述 `values`、`hook`、`clip` 和 `frame`。若版本冲突或响应中断，重读会话核对实际采用结果。
+
+如果“这版”可能指多个候选，只问清所选方案。用户指的是浏览器里尚未提交的调整时，从原标签页采用以保留当前控件值；无法访问该页时，请用户在该页点「采用这版」。收到采用事件后运行 `snapshot.py SESSION song/approved`，核对 `accepted.json` 的版本、候选和完整选值，再用 `rebuild_hook.py song/approved lyrics.hook` 导出。
+
 ## 方案文件
 
 媒体文件以片段开头为本地零点。`clip.start` 是该点在原曲中的秒数，`clip.duration` 与提供的媒体时长一致。相对路径以方案 JSON 所在目录为基准。`clip.fps` 为 1–240 的整数。
@@ -60,8 +71,7 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 整曲交付需要可编译方案。`compiler.project` 指向保存好的 `.nto`，`compiler.python` 填写[安装脚本](../INSTALL.md)返回的解释器路径，或复用已验证的编译环境。可选的 `compiler.offset_ms` 设置预览与交付偏移，默认 `-100`，让歌词时间提前 100 ms。`compiler.harmony_tracks` 可列出逗号分隔的和声 MIDI 渠道。服务在发布时复制可信模板、资源和工程。采用快照保留这些输入和构建规格。模板注册范例见[基础模板](../skills/vibekara-export/assets/template.py)。
 
-下面的完整方案加载本仓库基础模板中的 `basic`。将
-`compiler.python` 替换为共享环境的解释器，并填写实际媒体、工程和模板路径。
+下面是用基础模板 `basic` 评审整曲动态视频的完整方案。示例录音长 180 秒，起播点为第 10 秒。按实际媒体填写时长、画幅和起播帧，将 `compiler.python` 换为共享环境的解释器，并填写相对于方案文件的模板、工程和媒体路径。
 
 ```json
 {
@@ -72,8 +82,9 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
     "project": "song.nto"
   },
   "clip": {
-    "id": "verse", "start": 30, "duration": 9, "fps": 60,
-    "width": 1920, "height": 1080, "audio": "verse.ogg", "background": "cover.png"
+    "id": "full", "start": 0, "duration": 180, "fps": 60,
+    "width": 1920, "height": 1080, "entry_frame": 600,
+    "audio": "review.mp4", "motion": true, "background": "poster.jpg"
   }
 }
 ```
@@ -116,7 +127,9 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 ### 整曲时间轴
 
-从整曲零点开始时使用 `clip.start: 0`。将已对齐的整曲媒体提供给 `clip.audio`，填写其 `duration` 和预览 `fps`。对含原唱音轨的无字幕同画幅 MP4 设置 `motion: true`，让视频驱动播放器和画面，字幕由评审器叠加。静态画面使用 `background` 和音频。`entry_frame` 是片段内从零计数的起播帧，可定位在第一次有代表性的入唱前。重建沿用采用快照中保存的 `fps`；需要更改它时，从同一采用事件保存新快照。[验证编译环境](../docs/preferences.md#验证字幕编译环境)
+从整曲零点开始时使用 `clip.start: 0`，填写媒体的实际 `duration` 和预览 `fps`。动态和静态方案都需要 `clip.audio` 与 `clip.background`。动态方案将带原唱的无字幕 MP4 填入 `clip.audio`，启用 `motion: true`。`clip.background` 填与预览宽高比一致的静态海报，可以用 `ffmpeg -n -ss 10 -i review.mp4 -frames:v 1 poster.jpg` 从视频抽取一帧。静态方案分别填写音频与底图。[完整方案示例](#方案文件)
+
+`entry_frame` 是片段内从零计数的起播帧，可定位在第一次有代表性的入唱前。要更改交付帧率，从同一采用事件按所需帧率保存新快照。[验证编译环境](../docs/preferences.md#验证字幕编译环境)
 
 如果正在编码供反复拖动评审的 H.264 预览视频，可以在 FFmpeg 编码命令里加上 `-force_key_frames 'expr:gte(t,n_forced*0.25)'`，让每次随机跳转只需从较近的关键帧开始解码。对变帧率视频，实际关键帧落在相应时间点附近的源帧上。这个选项只影响预览视频的编码，字幕仍按目标 PTS 求值。
 
