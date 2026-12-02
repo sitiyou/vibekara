@@ -5,20 +5,14 @@ description: 在浏览器交给用户审核首次制作或修改的 karaoke 字�
 
 # 评审外部模板
 
-使用已保存的 `.nto` 和对齐后的媒体提交样式审核。模板设计参见 `kara-templater` 作者指南。评审和整曲导出复用同一个 `Scene` 构建函数，默认统一使用 `offset_ms: -100`（提前 100 ms 显示扫色，保证预览与成片所见即所得；仅在用户明确指定其他偏移时覆盖）。后续需要整曲交付时，从第一版起就用 `register(registry)` 注册可编译模板，并在方案中填写 `compiler.project`。[可运行模板](../vibekara-export/assets/template.py) · [方案格式](../../kara-previwer/README.md#方案文件)
+使用已保存的 `.nto` 和对齐后的媒体提交样式审核。模板设计参见 `kara-templater` 作者指南。评审和整曲导出复用同一个 `Scene` 构建函数，默认统一使用 `offset_ms: -100`，让歌词时间提前 100 ms。用户指定偏移时，两个阶段采用同一值。后续需要整曲交付时，从第一版起就用 `register(registry)` 注册可编译模板，并在方案中填写 `compiler.project`。[可运行模板](../vibekara-export/assets/template.py) · [方案格式](../../kara-previwer/README.md#方案文件)
 
 优先沿用已验证的编译环境。首次缺少环境时，按[安装教程](../../INSTALL.md)配置共享 uv 环境，并将返回的解释器填入 `compiler.python`。
 
-首轮多方向比选为**可选项**，而非强制流程：
-
-- **方向开放时**：用同一份 `.nto` 和对齐媒体发布 2–3 套有明显视觉差异的候选（通过主 manifest 的 `alternatives`），每套写清 `title` 与 `summary`，方便用户在顶部或「样式」面板同一时刻切换对比。
-- **用户已有明确方向或要求定制细节特效时**：可直接提交 1 套主打定制模板（或 2–3 套聚焦候选），暴露字体、独立字号、描边、配色、WGSL 材质强度等关键细调参数；用户已指定收藏或效果时，直接围绕指定方案制作。拿不准用户偏好时可先简短询问。
-
-各方案沿用默认的双行左右交替布局，用户主动要求时再调整。[首轮方案、导唱符和验收](../../docs/first-review.md)
-
-整曲评审默认提供可拖动时间轴，把起播位置设在代表性入唱前，便于核对注音和换行。有对齐的 MV 或故事板时使用带原唱音轨的无字幕 MP4，由评审器实时叠字幕。指定片段时只发布对应时间范围。比较多个候选时共用媒体和时间区间，写清可见差异并核对字体候选（由 `kara-templater` 内置的 `fontdb` 校验）。查询声明字段用 [catalog.py](../../kara-previwer/scripts/catalog.py)。[画面与时间轴](../../kara-previwer/README.md#整曲时间轴) · [复用收藏](../../kara-previwer/README.md#播放与收藏)
-
-评审页实时预览优先由浏览器 Web Worker 加载随 `kara-templater` 分发的 `kara_core.wasm` 编译渲染，调参和拖动无需等待服务端全量编译；绑定 `PaintInput` 的 WGSL 材质参数可直接实时更新 GPU uniform。
+按曲目和用户要求选择单方案或多方向比选。候选共用同一份 `.nto`、
+媒体和时间区间。整曲评审把起播点设在有代表性的入唱前，有对齐的 MV
+或故事板时使用带原唱的无字幕视频。指定片段时只发布对应时间范围。
+[首轮设计](../../docs/first-review.md) · [时间轴](../../kara-previwer/README.md#整曲时间轴)
 
 ## 发布、反馈与采用
 

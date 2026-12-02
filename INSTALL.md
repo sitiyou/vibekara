@@ -2,9 +2,8 @@
 
 先准备 Git 和 uv。安装脚本通过 uv 创建共享的 CPython 3.14 环境，默认位于 `~/.vibekara/.venv`。它从 GitHub Release 下载 Namioto 的预编译 wheel，从 PyPI 下载 kara-templater 的预编译 wheel，并按本机显卡选择 Namioto 的分析后端。[安装 Git](https://git-scm.com/install) · [安装 uv](https://docs.astral.sh/uv/getting-started/installation/)
 
-安装的功能取决于 checkout 固定的两个包版本。`kara-templater` 2.0 采用纯 Rust 单路径核心（内置 `fontdb` 字体发现，无 FreeType/HarfBuzz/Fontconfig 系统库依赖），并在 wheel 内附带 `kara_core.wasm` 供浏览器端实时预览编译。[评审说明](kara-previwer/README.md)
-
-两个上游子模块都固定在发布 tag 对应的提交。默认安装用子模块记录的版本匹配发布包，并保留对应的 Skill、文档和源码供查阅。
+安装脚本按两个上游子模块记录的版本选择发布包。kara-templater wheel
+同时提供桌面编译器和浏览器用的 WebAssembly 模块。[评审说明](kara-previwer/README.md)
 
 ## Linux
 
@@ -49,7 +48,7 @@ uv run --no-project --python 3.14 scripts/setup.py
 
 ## Namioto 的分析设备
 
-vibekara 在安装时按显卡选择 Namioto 的推理后端，适用于自动扒谱、人声对齐等任务。有 NVIDIA 显卡就选 CUDA，有其他显卡就选 WebGPU，无 GPU 时选 CPU。安装脚本会打印选中的后端。
+vibekara 在安装时按显卡选择 Namioto 的推理后端，适用于自动扒谱、人声对齐等任务。检测到 NVIDIA 显卡时选择 CUDA，检测到其他可用显示设备时选择 WebGPU，其余情况选择 CPU。安装脚本会打印选中的后端。
 
 | 后端 | 适用情况 | Wheel extra |
 | --- | --- | --- |
@@ -71,7 +70,7 @@ uv pip install --python "PYTHON_PATH" "NAMIOTO_WHEEL.whl[webgpu]"
 
 - 原唱与 MV 或伴奏需要测量音频偏移时，复用已有的 `audio-offset-finder`，或用 `uv tool install --python 3.12 audio-offset-finder` 安装到独立环境。测量和校准还需要能从 `PATH` 调用的 `ffmpeg` 和 `ffprobe`。[音频对齐步骤](docs/media.md#对齐音频零点和时长)
 - 打轴使用共享环境中的 `namioto` 和 `namioto-cli`。Linux 命令在 `.venv/bin/`，Windows 在 `.venv\Scripts\`。
-- 评审使用 `ffprobe`、适合歌词的字体和支持 WebGL 2 与 WebAssembly 的浏览器。发布方案时用安装脚本打印的 Python 路径填写 `compiler.python`。 [评审说明](kara-previwer/README.md#启动)
+- 评审使用 `ffprobe`、适合歌词的字体和支持 WebGL 2 与 WebAssembly 的浏览器。本地服务与模板编译器均可用安装脚本打印的共享解释器。 [评审说明](kara-previwer/README.md#启动)
 - 合成视频使用带 `libplacebo` 滤镜的 FFmpeg 和可用的 Vulkan 驱动。 [kara-templater 使用指南](https://github.com/sitiyou/python-kara-templater/blob/main/docs/getting-started.md)
 
 ## 升级
@@ -79,6 +78,19 @@ uv pip install --python "PYTHON_PATH" "NAMIOTO_WHEEL.whl[webgpu]"
 在安装时使用的 checkout 中先用 `git rev-parse HEAD` 记下当前提交，再运行 `git pull --ff-only --no-recurse-submodules`。拉取成功后，用 `git diff --name-only 旧提交 HEAD -- deps/namioto deps/kara-templater scripts/setup.py` 检查 submodule 的固定提交和安装脚本，将 `旧提交` 换成之前记下的提交。
 
 如果命令列出任一路径，沿用安装时的参数重跑 setup。安装脚本会将两个 submodule 检出到 vibekara 指定的提交，并同步共享 uv 环境。无输出时，`git pull` 即完成升级。升级中断或更换显卡后，可以重跑 setup 完成同步。
+
+## 安装时找不到固定版本
+
+先确认对应平台的 wheel 已发布。如果 PyPI 有该版本，而 uv 配置的镜像尚未同步，
+可以在本次安装中临时跳过 uv 配置文件，用默认的 PyPI 索引重试。
+[kara-templater 发布文件](https://pypi.org/project/kara-templater/#files)
+
+```sh
+UV_NO_CONFIG=1 uv run --no-project --python 3.14 scripts/setup.py
+```
+
+PowerShell 中可先设置 `$env:UV_NO_CONFIG = "1"`，重跑安装后用
+`Remove-Item Env:UV_NO_CONFIG` 恢复。
 
 ## 兜底构建 kara-templater
 

@@ -14,18 +14,12 @@
 
 ## 核心功能
 
-- **自动对齐音画**：核对原唱、伴奏、歌词与画面是否属于同一录音版本并校准起点；缺伴奏或需人声轨时自动分离。
-- **多声部精准打轴**：支持主唱、和声、多角色分轨与日语汉字注音，输出可随时手工微调的工程文件。
-- **浏览器实时评审**：内置 `kara_core.wasm` 浏览器端编译渲染，边听原曲边逐帧核对，实时调整字号、字体、配色与动效，或直接截帧框选画面问题交给 Agent 修订；拿不准风格时可选开启多方案对比。
-- **GPU 高速渲染交付**：支持渐变扫色、导唱符、粒子与自定义着色器特效，预览与成片所见即所得，一键输出 1080p60 原唱与伴奏视频。
+vibekara 连接四个制作阶段，交付可编辑的 `.nto`、独立 Hook 和按要求合成的视频。
+在浏览器中可播放对齐画面、调整模板参数并提交截帧反馈。采用版本可保存为重建快照。
 
 <div align="center">
   <img src="docs/assets/previewer-ui.jpg" alt="浏览器实时评审界面" width="88%" />
-  <br />
-  <sub>浏览器实时评审界面：边听边调字号、字体与配色，支持逐帧定位与截帧反馈</sub>
 </div>
-
----
 
 ## 快速开始
 
@@ -65,7 +59,7 @@ flowchart LR
 | **3. 样式评审** | 浏览器 Wasm 实时预览与调参，支持多方向对比与截帧批注 | [kara-previwer](kara-previwer/README.md) · [首轮评审](docs/first-review.md) |
 | **4. 导出成片** | 编译独立着色器并渲染 1080p60 原唱 / 伴奏视频 | [kara-templater](https://github.com/sitiyou/python-kara-templater) · [投稿指南](docs/publishing.md) |
 
-每首歌曲目录都会自动维护进度记录，随时可从任意阶段续作；本机素材库、字体习惯与模板收藏可保存在 [本地偏好](docs/preferences.md)。
+Agent 在歌曲目录的 `production.md` 记录已完成阶段，便于续作。本机素材库、字体习惯与模板收藏可保存在[本地偏好](docs/preferences.md)。
 
 <details>
 <summary><b>进阶：从 Python 直接导出</b></summary>
@@ -76,10 +70,14 @@ flowchart LR
 ~/.vibekara/.venv/bin/python skills/vibekara-export/assets/render_hook.py song.nto lyrics.hook
 ```
 
-需要自定义样式时，将 `skills/vibekara-export/assets` 加入 `sys.path` 后调用 [`load_nto()`](skills/vibekara-export/assets/import_nto.py)：
+在仓库根目录运行下面的 Python 示例，可读取保存好的歌词和注音，设置走字颜色，再导出整曲 Hook。需要分别设置主唱与和声时，可参考[基础模板](skills/vibekara-export/assets/template.py)。
 
 ```python
+import sys
+
 from kara_templater import Color, Scene, Track, WipeHighlight
+
+sys.path.insert(0, "skills/vibekara-export/assets")
 from import_nto import load_nto
 
 document = load_nto("song.nto", harmony_tracks="1")
@@ -97,6 +95,9 @@ scene.add(
 )
 scene.export("lyrics.hook")
 ```
+
+已注册供评审的模板可以传给 `render_hook.py --script TEMPLATE.py --template ID`。
+[整曲导出指南](skills/vibekara-export/SKILL.md)
 
 </details>
 

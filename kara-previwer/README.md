@@ -4,17 +4,21 @@
 
 ## 启动
 
-需要 Python 3.12+ 和 ffprobe。发布时会核对片段音频时长及画面比例。服务只监听本机。[serve.py](scripts/serve.py)
+使用[安装脚本](../INSTALL.md)打印的 CPython 3.14 解释器运行评审服务，
+并用同一环境运行下文的操作脚本。服务只监听本机，发布时用 `ffprobe`
+检查媒体时长和画面比例。下例使用 Linux 上的默认共享环境。
 
 ```sh
-python kara-previwer/scripts/serve.py
+~/.vibekara/.venv/bin/python kara-previwer/scripts/serve.py
 ```
 
-以上路径相对于 vibekara 仓库根目录。默认端口 18673，状态保存在 `~/.vibekara/review/`。设置 `VIBEKARA_HOME` 时用其 `review/` 子目录。也可以设置 `KARA_REVIEW_ROOT`，或使用 `--root` 和 `--port` 指定会话位置。Ctrl+C 停止服务后可于同一端口恢复。修改前端时，在 `kara-previwer/` 运行 `npm ci` 和 `npm run build` 重新生成网页。
+以上路径相对于 vibekara 仓库根目录。默认端口 18673，状态保存在 `~/.vibekara/review/`。设置 `VIBEKARA_HOME` 时用其 `review/` 子目录。也可以设置 `KARA_REVIEW_ROOT`，或使用 `--root` 和 `--port` 指定会话位置。Ctrl+C 停止服务后可于同一端口恢复。
 
 ## For AI agents
 
-使用[评审 skill](../skills/kara-previwer/SKILL.md)制作候选、处理反馈并交接采用结果。按会话状态运行相应脚本，使用自定义状态目录时传相同的 `--root`。
+使用[评审 skill](../skills/kara-previwer/SKILL.md)制作候选和处理反馈。
+从仓库根目录用共享环境执行下列脚本。使用自定义目录时，为服务和会话
+脚本传相同的 `--root`。自定义端口同时传给 `serve.py` 和 `create_session.py`。
 
 ```sh
 python kara-previwer/scripts/create_session.py '歌名'
@@ -37,7 +41,8 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 ## 方案文件
 
-媒体文件以片段开头为本地零点。`clip.start` 是该点在原曲中的秒数，`clip.duration` 与提供的媒体时长一致。音频、图片与编译源的相对路径都以 manifest 所在目录为基准。只评审片段时可以直接提交已有的单 MAIN pass Hook。
+媒体文件以片段开头为本地零点。`clip.start` 是该点在原曲中的秒数，`clip.duration` 与提供的媒体时长一致。相对路径以方案 JSON 所在目录为基准。`clip.fps` 为 1–240 的整数。
+只评审片段时，可以使用 kara-templater 为相同时间窗口导出的单 MAIN pass Hook，并保留其 PTS 参数。
 
 评审页默认使用 `kara-templater` 2.0 的连续时间 Hook，按歌曲时间渲染。播放视频时，支持视频帧回调的浏览器以最近提交给合成器的视频帧时间为参考，按媒体时钟推进两帧之间的动画。暂停跳转使用选定的时间。连续预览截帧时，批注和历史对照使用画面实际呈现的歌曲时间。批注同时保存所属帧号，供定位对应资源窗口。`clip.fps` 决定逐帧步长和原生视频回退的帧率。
 
@@ -53,21 +58,29 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 }
 ```
 
-整曲交付需要可编译方案。`compiler.project` 指向保存好的 `.nto`，`compiler.python` 填写[安装脚本](../INSTALL.md)返回的解释器路径，或复用已验证的编译环境。可选 `offset_ms` 设置预览与交付偏移，默认 `-100`（提前 100 ms 显示扫色，预览与导出保持一致，所见即所得）。`harmony_tracks` 可列出逗号分隔的和声 MIDI 渠道。服务在发布时复制可信模板、资源和工程。采用快照保留这些输入和构建规格。模板注册范例见[基础模板](../skills/vibekara-export/assets/template.py)。
+整曲交付需要可编译方案。`compiler.project` 指向保存好的 `.nto`，`compiler.python` 填写[安装脚本](../INSTALL.md)返回的解释器路径，或复用已验证的编译环境。可选的 `compiler.offset_ms` 设置预览与交付偏移，默认 `-100`，让歌词时间提前 100 ms。`compiler.harmony_tracks` 可列出逗号分隔的和声 MIDI 渠道。服务在发布时复制可信模板、资源和工程。采用快照保留这些输入和构建规格。模板注册范例见[基础模板](../skills/vibekara-export/assets/template.py)。
+
+下面的完整方案加载本仓库基础模板中的 `basic`。将
+`compiler.python` 替换为共享环境的解释器，并填写实际媒体、工程和模板路径。
 
 ```json
 {
+  "template": "basic",
   "compiler": {
-    "python": "/path/to/venv/bin/python", "script": "verse.py",
+    "python": "/path/to/venv/bin/python",
+    "script": "skills/vibekara-export/assets/template.py",
     "project": "song.nto"
   },
-  "values": {"size": 100}
+  "clip": {
+    "id": "verse", "start": 30, "duration": 9, "fps": 60,
+    "width": 1920, "height": 1080, "audio": "verse.ogg", "background": "cover.png"
+  }
 }
 ```
 
 模板通过 `register(registry)` 注册，构建函数接收 `kara_previwer.timing.TemplateSong` 和参数值，再返回 `kara_templater.Scene`。评审和整曲构建共用这个入口。已有采用快照换用渲染环境时，可给 `rebuild_hook.py` 传 `--python`。
 
-模板可以用 `kara-templater` 的 `PaintInput` 将 WGSL 材质专用的颜色或数值绑定到同名字段。浏览器直接更新 WebGL 2 uniform，正式 Hook 在编译时使用完整选值。参与布局、字体、描边、时序或跨字段校验的参数会通过 `POST /scene` 获取新的 `portable_scene` JSON 与内容寻址字体文件，并在浏览器 Web Worker 中由 `kara_core.wasm` 实时编译为 WebGL 2 资源。
+模板可以用 `kara-templater` 的 `PaintInput` 将 WGSL 材质专用的颜色或数值绑定到同名字段。浏览器直接更新 WebGL 2 uniform，正式 Hook 在编译时使用完整选值。参与布局、字体、描边、时序或跨字段校验的参数会触发浏览器请求 `POST /s/<sid>/scene`。服务返回场景和字体资源的路径，浏览器按需加载，由 Web Worker 中的 `kara_core.wasm` 编译为 WebGL 2 资源。
 
 浏览器端编译使用的 `kara_core.wasm` 与 `wrapper.mjs` 由 `kara-templater` wheel 自带，评审服务通过 `/s/<sid>/wasm/*` 强缓存提供，字体通过 `/s/<sid>/assets/<sha256>.font` 按内容去重缓存。浏览器不支持 WebGL 2 或纹理超限时，服务调用含 Vulkan/libplacebo 和 libvpx-vp9 的 FFmpeg 渲染所选片段，或使用 `clip.fallback` 中已提供的原生短片。
 
@@ -118,3 +131,12 @@ ffmpeg -n -i aligned.mp4 -map 0:v:0 -map 0:a:0 \
 将 `clip.audio` 指向副本并启用 `motion: true`。副本会占用更多空间，最终压制继续使用原视频。
 
 省略 `segment_frames` 会在初始预览时编译整个预览范围；长曲（超过 8 秒）在修改参数后自动先按 2 秒窗口在浏览器 Wasm `PreparedScene` 中即时编译播放位置附近的字幕，稳定后再后台准备整曲资源。若采用显式按需分段（例如 60 fps 下 `segment_frames: 480`），浏览器 Worker 复用已加载的 `PreparedScene` 按段即时编译并预取下一段，导出采用版本时会重新编译整曲。
+
+## 开发验证
+
+用装有 `pytest` 的开发解释器，在 `kara-previwer/` 目录运行
+`python -m pytest`。测试覆盖方案、反馈、快照、分段和导出。
+
+前端需要 Node.js 20.19+（20.x）或 22.12+。从 `kara-previwer/` 运行
+`npm ci` 和 `npm run build`，将结果写入 `kara_previwer/web/`。
+发布源码改动时同步检查提交的静态产物。
