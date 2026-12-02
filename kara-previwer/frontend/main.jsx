@@ -146,7 +146,11 @@ function App() {
   }, []);
 
   function getWasmCompiler() {
-    wasmCompiler.current ??= createWasmCompiler();
+    const stamp = proposal.compiler_stamp ?? "";
+    if (wasmCompiler.current?.stamp !== stamp) {
+      wasmCompiler.current?.dispose();
+      wasmCompiler.current = createWasmCompiler(stamp);
+    }
     return wasmCompiler.current;
   }
 
@@ -189,9 +193,13 @@ function App() {
     setReady(false);
   }
 
-  async function refresh() {
-    const next = await api("state");
+  async function refresh(onlyChanges = false) {
+    const path = onlyChanges ? "state?after=" + eventId.current : "state";
+    const next = await api(path);
+    if (!next || next.cursor < eventId.current) return;
+    const history = await api("history");
     if (next.cursor < eventId.current) return;
+    setHistory(history);
     setState(next);
     eventId.current = next.cursor;
     if (
@@ -228,37 +236,37 @@ function App() {
         choose(revision, next.accepted ? submitted : saved, index);
       }
     }
-    setHistory(await api("history"));
   }
 
   useEffect(() => {
-    let events;
     let alive = true;
-    const recover = async () => {
+    let pending = false;
+    let timer;
+    async function poll() {
+      clearTimeout(timer);
+      if (!alive || pending || document.hidden) return;
+      pending = true;
       try {
-        await refresh();
-        if (!alive) return;
-        setConnection((n) => n + 1);
-        if (!events) {
-          events = new EventSource("events?after=" + eventId.current);
-          events.onopen = () => refresh().catch((e) => setStatus(e.message));
-          events.onmessage = (e) => {
-            const event = JSON.parse(e.data);
-            if (event.kind === "working") setStatus("正在修订");
-            if (event.kind === "feedback") setStatus("意见已保存");
-            refresh().catch((e) => setStatus(e.message));
-          };
-        }
-      } catch (e) {
-        if (alive) setStatus(e.message);
+        await refresh(stateVersion.current >= 0);
+      } catch (error) {
+        if (alive && stateVersion.current < 0) setStatus(error.message);
+      } finally {
+        pending = false;
+        if (alive && !document.hidden) timer = setTimeout(poll, 1500);
       }
-    };
-    recover();
-    window.addEventListener("online", recover);
+    }
+    function online() {
+      setConnection((n) => n + 1);
+      poll();
+    }
+    poll();
+    window.addEventListener("online", online);
+    document.addEventListener("visibilitychange", poll);
     return () => {
       alive = false;
-      window.removeEventListener("online", recover);
-      events?.close();
+      clearTimeout(timer);
+      window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", poll);
     };
   }, []);
 

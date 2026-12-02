@@ -31,13 +31,13 @@ class Session:
         return session
 
     @contextmanager
-    def transaction(self, create=False):
+    def transaction(self, create=False, *, write=True):
         if not create and not self.db.is_file():
             raise FileNotFoundError(self.db)
         db = sqlite3.connect(self.db, timeout=10)
         db.row_factory = sqlite3.Row
         try:
-            db.execute("BEGIN IMMEDIATE")
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
             db.commit()
         finally:
@@ -50,8 +50,11 @@ class Session:
             (kind, json.dumps(payload, ensure_ascii=False)),
         ).lastrowid
 
-    def state(self):
-        with self.transaction() as db:
+    def state(self, after=None):
+        with self.transaction(write=False) as db:
+            cursor = db.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
+            if cursor == after:
+                return None
             row = db.execute("SELECT * FROM session").fetchone()
             revisions = [
                 json.loads(r[0])
@@ -76,13 +79,11 @@ class Session:
                 "version": row["version"],
                 "accepted": row["accepted"],
                 "revisions": revisions,
-                "cursor": db.execute(
-                    "SELECT coalesce(max(id),0) FROM events"
-                ).fetchone()[0],
+                "cursor": cursor,
             }
 
     def events(self, after):
-        with self.transaction() as db:
+        with self.transaction(write=False) as db:
             return [
                 dict(id=r["id"], kind=r["kind"], **json.loads(r["payload"]))
                 for r in db.execute(

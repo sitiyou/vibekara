@@ -10,7 +10,6 @@ import re
 import struct
 import subprocess
 import tempfile
-import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +32,11 @@ from .bundle import (
 from .preferences import Preferences
 from .proposals import check_fonts, decorate, reuse, save_package, selected
 from .store import Conflict, Session
+
+
+# Paused media elements can stop draining an open-ended range for minutes.
+MEDIA_RANGE_BYTES = 512 * 1024
+MEDIA_EXTENSIONS = {".mp4", ".webm", ".ogg", ".wav", ".m4a", ".mp3"}
 
 
 def validate_capture_time(clip, index, time):
@@ -296,7 +300,10 @@ class Handler(BaseHTTPRequestHandler):
             direction = int(query.get("direction", ["0"])[0])
             return self.respond(candidate_card(session.root, version, direction))
         if route == "state":
-            state = session.state()
+            after = parse_qs(url.query).get("after")
+            state = session.state(after=int(after[0]) if after else None)
+            if state is None:
+                return self.respond(None)
             if state["revisions"]:
                 p = state["revisions"][-1]
                 if "config" in p:
@@ -325,19 +332,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("Last-Event-ID")
                 or parse_qs(url.query).get("after", ["0"])[0]
             )
+            # Already-open clients reconnect with Last-Event-ID. Finish each
+            # batch so an idle tab releases its HTTP/1 connection as well.
+            batch = ["retry: 1500\n\n"]
+            for event in session.events(after):
+                batch.append(f"id: {event['id']}\ndata: {json.dumps(event)}\n\n")
+            data = "".join(batch).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            for _ in range(100):
-                for event in session.events(after):
-                    after = event["id"]
-                    self.wfile.write(
-                        f"id: {after}\ndata: {json.dumps(event)}\n\n".encode()
-                    )
-                self.wfile.write(b": heartbeat\n\n")
-                self.wfile.flush()
-                time.sleep(0.5)
+            self.wfile.write(data)
             return
         immutable = False
         content_type = None
@@ -374,7 +380,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond({"error": "invalid byte range"}, 416)
                 if match[1]:
                     start = int(match[1])
-                    end = min(end, int(match[2])) if match[2] else end
+                    if match[2]:
+                        end = min(end, int(match[2]))
+                    elif path.suffix in MEDIA_EXTENSIONS:
+                        end = min(end, start + MEDIA_RANGE_BYTES - 1)
                 else:
                     start = max(0, length - int(match[2]))
                 if start > end:
