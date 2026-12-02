@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 
 def build(document: Document) -> Scene:
+    lyric_size = 100.0
+    ruby_size = 50.0
     lead = [line for line in document.lyric_sources if line.style != "top"]
     harmony = [line for line in document.lyric_sources if line.style == "top"]
     scene = Scene(width=document.width, height=document.height)
@@ -27,8 +29,8 @@ def build(document: Document) -> Scene:
             Track(
                 source=lead,
                 font="sans-serif",
-                size=100.0,
-                ruby_size=45.0,
+                size=lyric_size,
+                ruby_size=ruby_size,
                 border=3.0,
                 highlight=WipeHighlight(color=Color.hex("#38bdf8")),
                 bpm=document.bpm,
@@ -39,8 +41,8 @@ def build(document: Document) -> Scene:
             Track(
                 source=harmony,
                 font="sans-serif",
-                size=88.0,
-                ruby_size=40.0,
+                size=lyric_size,
+                ruby_size=ruby_size,
                 border=2.5,
                 anchor="top",
                 highlight=WipeHighlight(color=Color.hex("#f472b6")),

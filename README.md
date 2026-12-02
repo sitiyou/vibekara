@@ -86,8 +86,8 @@ scene.add(
     Track(
         source=document.lyric_sources,
         font="sans-serif",
-        size=96.0,
-        ruby_size=44.0,
+        size=100.0,
+        ruby_size=50.0,
         border=3.0,
         highlight=WipeHighlight(color=Color.hex("#38bdf8")),
         bpm=document.bpm,
