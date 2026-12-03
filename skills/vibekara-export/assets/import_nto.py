@@ -1,4 +1,4 @@
-"""Import a saved Namioto project into a kara-templater v2.0 Document."""
+"""Import a saved Namioto project into a kara-templater Document."""
 
 import sys
 from dataclasses import replace

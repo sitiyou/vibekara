@@ -1,4 +1,4 @@
-"""Basic kara-templater v2.0 Hook recipe for direct builds and interactive review."""
+"""Basic kara-templater Hook recipe for direct builds and interactive review."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 
 
 def build(document: Document) -> Scene:
-    lyric_size = 100.0
-    ruby_size = 50.0
+    scale = min(document.width, document.height) / 1080
+    lyric_size = 72 * scale
     lead = [line for line in document.lyric_sources if line.style != "top"]
     harmony = [line for line in document.lyric_sources if line.style == "top"]
     scene = Scene(width=document.width, height=document.height)
@@ -30,8 +30,7 @@ def build(document: Document) -> Scene:
                 source=lead,
                 font="sans-serif",
                 size=lyric_size,
-                ruby_size=ruby_size,
-                border=3.0,
+                border=3 * scale,
                 highlight=WipeHighlight(color=Color.hex("#38bdf8")),
                 bpm=document.bpm,
             )
@@ -42,8 +41,7 @@ def build(document: Document) -> Scene:
                 source=harmony,
                 font="sans-serif",
                 size=lyric_size,
-                ruby_size=ruby_size,
-                border=2.5,
+                border=2.5 * scale,
                 anchor="top",
                 highlight=WipeHighlight(color=Color.hex("#f472b6")),
                 bpm=document.bpm,

@@ -222,29 +222,21 @@ def register(registry):
                 with urllib.request.urlopen(request) as response:
                     return json.load(response)
 
-            maximum = post("size-limits")["size"]
-            size = next(f for f in proposal["parameters"] if f["name"] == "size")
-            assert (size["low"], size["high"]) == (50, maximum)
-            assert maximum > 120  # Replaces the declared recipe ceiling.
-            assert post("scene", size=maximum)["scene"]
-            spaced = {"track.1.spacing": 20}
-            narrower = post("size-limits", **spaced)["size"]
-            assert 50 <= narrower < maximum
-            with pytest.raises(urllib.error.HTTPError) as overflow:
-                post("scene", size=maximum, **spaced)
-            assert str(narrower) in json.load(overflow.value)["error"]
-            for invalid in [49, maximum + 1]:
+            assert proposal["size_tracks"][0]["count"] > 0
+            assert post("scene", size=32)["scene"]
+            assert post("scene", size=125, **{"track.1.spacing": 20})["scene"]
+            for invalid in [0, -1, 50.5]:
                 with pytest.raises(urllib.error.HTTPError) as caught:
                     post("scene", size=invalid)
                 assert caught.value.code == 400
                 assert "size" in json.load(caught.value)["error"]
 
-            # Verify /wasm/wrapper.mjs and /wasm/kara_core.wasm are served with proper MIME types.
-            with urllib.request.urlopen(base + "wasm/kara_core.wasm") as resp:
+            # The proposal pins the actual Wasm assets supplied by its compiler.
+            with urllib.request.urlopen(base + proposal["wasm"]["module"]) as resp:
                 assert resp.headers["Content-Type"] == "application/wasm"
                 wasm_bytes = resp.read()
                 assert wasm_bytes[:4] == b"\x00asm"
-            with urllib.request.urlopen(base + "wasm/wrapper.mjs") as resp:
+            with urllib.request.urlopen(base + proposal["wasm"]["wrapper"]) as resp:
                 assert "javascript" in resp.headers["Content-Type"]
                 wrapper_src = resp.read().decode("utf-8")
                 assert "loadCore" in wrapper_src
@@ -256,7 +248,7 @@ def register(registry):
                     {
                         "version": 1,
                         "direction": 0,
-                        "values": {"size": 68, "accent": "F472B6"},
+                        "values": {"size": 32, "accent": "F472B6"},
                     }
                 ).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
@@ -277,11 +269,12 @@ def register(registry):
             check_mjs = tmp_path / "e2e_wasm.mjs"
             check_mjs.write_text(
                 f"""
+import {{ writeFileSync }} from "node:fs";
 import {{ unpackResources }} from {json.dumps(frontend_helper.as_uri())};
 const base = {json.dumps(base)};
-const wrapperText = await (await fetch(base + "wasm/wrapper.mjs")).text();
+const wrapperText = await (await fetch(base + {json.dumps(proposal["wasm"]["wrapper"])})).text();
 const mod = await import("data:text/javascript;base64," + Buffer.from(wrapperText).toString("base64"));
-const wasmBytes = await (await fetch(base + "wasm/kara_core.wasm")).arrayBuffer();
+const wasmBytes = await (await fetch(base + {json.dumps(proposal["wasm"]["module"])})).arrayBuffer();
 const core = await mod.loadCore(wasmBytes);
 const sceneInfo = {json.dumps(scene_reply)};
 const sceneJson = await (await fetch(base + sceneInfo.scene)).json();
@@ -290,6 +283,7 @@ for (const f of sceneInfo.fonts) {{
   const bytes = new Uint8Array(await (await fetch(base + f.url)).arrayBuffer());
   faces.push(new core.FontFace(bytes, f.index));
 }}
+writeFileSync({json.dumps(str(tmp_path / "wasm.hook"))}, core.exportDraws({{...sceneJson, sourceFps: 60}}, faces));
 const prepared = new core.PreparedScene(sceneJson, faces);
 faces.forEach((f) => f.close());
 const packed = prepared.compile({{ start: 0.0, end: 4.0, sourceFps: 60.0 }}, true);
@@ -311,6 +305,38 @@ prepared.close();
                 check=False,
             )
             assert proc.returncode == 0, proc.stderr
+
+            from kara_previwer.delivery import accepted_build, rebuild, snapshot
+
+            accepted_values = {**proposal["values"], "size": 32, "accent": "F472B6"}
+            submission = {"action": "accept", "token": str(uuid.uuid4()), "version": 1,
+                          "hook": scene_reply["hook"], "values": accepted_values}
+            req = urllib.request.Request(base + "submit", data=json.dumps(submission).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req) as resp:
+                assert resp.status == 200
+            design, item = accepted_build(session)
+            approved = tmp_path / "approved"
+            snapshot(session, design, item, 60, approved)
+            output = tmp_path / "whole.hook"
+            rebuild(approved, output)
+            reviewed_hook = output.read_bytes()
+            assert reviewed_hook == (tmp_path / "wasm.hook").read_bytes()
+            manifest = approved / "accepted.json"
+            saved = json.loads(manifest.read_text())
+            assert saved["config"]["compiler_stamp"] == proposal["compiler_stamp"]
+            saved["config"]["compiler_stamp"] = "different-build"
+            manifest.write_text(json.dumps(saved))
+            with pytest.raises(ValueError, match="original compiler"):
+                rebuild(approved, output)
+            assert output.read_bytes() == reviewed_hook
+            del saved["config"]["compiler_stamp"]
+            manifest.write_text(json.dumps(saved))
+            rebuild(approved, output)
+            assert output.read_bytes() == reviewed_hook
+            rebuild(approved, output, sys.executable)
+            assert output.read_bytes() == reviewed_hook
+
         finally:
             server.shutdown()
             thread.join(timeout=5)

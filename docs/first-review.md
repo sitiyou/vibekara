@@ -59,4 +59,6 @@ scene = recipe.build(song, recipe.resolve({}))
 print(scene.layout()["conflicts"])
 ```
 
+正文和注音以每 em 的画布像素指定。换字体后检查最长行、注音与导唱的位置，滑杆范围只用于调参。
+
 整曲写文件用 `scene.export(path)`。只查一个时间段时，先用 `with scene.prepare() as prepared:`，再调用 `prepared.export_hook(start=..., end=...)` 取得该段的 Hook 字节。查询对象和参数时，采用与 `compiler.python` 所加载版本对应的参考或示例，遇到签名差异可用该解释器的 `inspect.signature` 核对具体类或方法。[场景方法](../deps/kara-templater/docs/reference/scenes.md) · [分段导出示例](../deps/kara-templater/examples/prepared_preview.py) · [扫色与 Scanline 示例](../deps/kara-templater/examples/basic_wipe.py)

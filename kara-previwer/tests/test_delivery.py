@@ -55,7 +55,7 @@ class DeliveryTest(unittest.TestCase):
                 "script": "assets/template.py", "python": "recipe-python", "project": "assets/song.nto",
                 "offset_ms": -125, "harmony_tracks": "1",
             }))
-            session.publish(0, {"config": "build"})
+            session.publish(0, {"config": "build", "compiler_stamp": "reviewed-build"})
             token = str(uuid.uuid4())
             session.submit({"action": "accept", "token": token, "version": 1, "values": {}})
             approved = root / "approved"
@@ -84,7 +84,10 @@ class DeliveryTest(unittest.TestCase):
             (session.root / "configs" / "build").write_text(json.dumps({
                 "script": "recipe.py", "template": "test", "python": "recipe-python", "project": "song.nto",
             }))
-            session.publish(0, {"config": "build", "clip": {"start": 36, "duration": 8, "audio": "review.mp4", "continuous": True}})
+            import kara_templater
+            from kara_previwer.compiler import compiler_stamp
+
+            session.publish(0, {"config": "build", "compiler_stamp": compiler_stamp(kara_templater.__file__), "clip": {"start": 36, "duration": 8, "audio": "review.mp4", "continuous": True}})
             session.submit({"action": "accept", "token": str(uuid.uuid4()), "version": 1, "values": {"size": 42}})
             proposal, item = accepted_build(session)
             approved = root / "approved"
@@ -113,8 +116,8 @@ class DeliveryTest(unittest.TestCase):
     def test_snapshot_rebuild_uses_reviewed_font_bytes_and_indices(self):
         import sys
 
-        from kara_templater import Scene, TextDraw, Vec2, compile_hook
         from kara_previwer.compiler import _store_font_bytes
+        from kara_templater import Scene, TextDraw, Vec2, compile_hook
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -135,7 +138,7 @@ class DeliveryTest(unittest.TestCase):
             bundle = {"scene": "assets/scene.json", "fonts": [
                 {"url": _store_font_bytes(assets, f.data), "index": f.index} for f in faces
             ]}
-            proposal = {"config": "config", "portable": bundle}
+            proposal = {"config": "config", "portable": bundle, "compiler_stamp": "reviewed-build"}
             item = {"token": "test", "version": 1, "values": {}}
             saved = root / "snapshot"
             with patch("kara_previwer.delivery.portable_bundle", return_value=bundle):
@@ -235,7 +238,7 @@ class DeliveryTest(unittest.TestCase):
             (configs / "build").write_text(json.dumps({
                 "script": "assets/template.py", "python": "recipe-python", "song_input": stored,
             }))
-            session.publish(0, {"config": "build"})
+            session.publish(0, {"config": "build", "compiler_stamp": "reviewed-build"})
             token = str(uuid.uuid4())
             session.submit({"action": "accept", "token": token, "version": 1, "values": {}})
             proposal, item = accepted_build(session)

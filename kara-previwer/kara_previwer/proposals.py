@@ -9,8 +9,6 @@ from .bundle import (
     portable_bundle,
     prepare,
     segment_clip,
-    update_size_fields,
-    validate_selection,
     validate_values,
 )
 from .font_sizes import size_names
@@ -141,7 +139,6 @@ def revise(session, base, token, patch, directory=Path(".")):
     result = {k: v for k, v in option.items() if k not in {"directions", "version"}}
     result.update(patch, values=values)
     if values != option["values"] and size_names(result["parameters"]):
-        update_size_fields(session, result)
         result["portable"] = portable_bundle(session, result, values)
     if values != option["values"]:
         result["clip"] = media_clock(option["clip"])
@@ -154,7 +151,7 @@ def revise(session, base, token, patch, directory=Path(".")):
             result["directions"].append(candidate)
     decorate(result)
     for preset in result.get("presets", []):
-        validate_selection(session, result, {**values, **preset["values"]})
+        validate_values(result, {**values, **preset["values"]})
     if "config" in option:
         clip = option["clip"]
         entry = (
@@ -180,7 +177,7 @@ def save_package(session, option, values):
         "faces": option.get("faces", {}),
         "percent_of": option.get("percent_of", {}),
         "dependencies": list(
-            dict.fromkeys(["namioto", "kara-templater>=2.0.0,<3", *cfg.get("dependencies", [])])
+            dict.fromkeys(["namioto", "kara-templater>=2.1.0,<3", *cfg.get("dependencies", [])])
         ),
         "resources": cfg.get("resources", []),
     }

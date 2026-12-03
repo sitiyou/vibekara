@@ -2127,3 +2127,6 @@ media-volume-range {
     padding: 0 9px;
   }
 }
+
+.size-number { display: inline-flex; align-items: center; gap: 4px; }
+.size-number input { width: 5em; color: inherit; background: transparent; border: 1px solid var(--border-default); border-radius: 4px; }

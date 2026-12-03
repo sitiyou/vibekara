@@ -9,7 +9,7 @@ description: 从 Namioto 工程和模板或评审采用快照构建整曲 Hook�
 
 样式评审采用后，从快照重建整曲 Hook。用户在聊天里确认评审版时，也先由评审阶段[记录采用并保存快照](../../kara-previwer/README.md#聊天确认采用)，使导出沿用所选候选、参数和字体。预览与交付可以按各自的帧率编译。[整曲工作流](../vibekara/SKILL.md#从素材到交付)
 
-复用工程或采用快照指定的编译环境。首次缺少环境时，按[安装教程](../../INSTALL.md)配置共享 uv 环境。评审与导出都应加载同一份 Namioto 和 kara-templater。[验证编译环境](../../docs/preferences.md#验证字幕编译环境)
+复用工程或采用快照指定的编译环境。重建会核对编译器指纹。首次缺少环境时，按[安装教程](../../INSTALL.md)配置共享 uv 环境。评审与导出都应加载同一份 Namioto 和 kara-templater。[验证编译环境](../../docs/preferences.md#验证字幕编译环境)
 
 | 已有输入 | 构建方式 |
 | --- | --- |

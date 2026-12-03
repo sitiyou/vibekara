@@ -10,11 +10,10 @@ import shutil
 import struct
 import subprocess
 import tempfile
-from functools import lru_cache
 from pathlib import Path
 from threading import Lock, Thread
 
-from .font_sizes import MIN_BODY_SIZE, is_body_size, size_names
+from .font_sizes import is_body_size, size_names
 from .hook import unpack
 
 SONG_INPUT_FILES = ("lyrics.krc", "vocal.mid", "song.json")
@@ -148,7 +147,7 @@ def prepare(session, manifest, inherited=None):
     if not proposal.get("template") or proposal["template"] == "default":
         raise ValueError("review requires an external template")
     if {
-        "config", "material_fields", "material_fields_allowed", "compiler_stamp", "portable", "component_fields", "size_fields",
+        "config", "material_fields", "material_fields_allowed", "compiler_stamp", "portable", "component_fields", "size_fields", "size_tracks", "wasm",
     } & proposal.keys():
         raise ValueError("preview bindings and config are generated from the selected template")
     if "compiler" not in proposal and proposal.get("parameters"):
@@ -266,6 +265,10 @@ def prepare(session, manifest, inherited=None):
         if choices:
             schema.update(compile_job(local, describe=True, values=choices))
         config["component_defaults"] = local["component_defaults"] = schema.pop("component_defaults", {})
+        config["compiler_stamp"] = local["compiler_stamp"] = schema["compiler_stamp"]
+        wasm_dir = Path(schema.pop("wasm_dir"))
+        proposal["wasm"] = {key: store_file(wasm_dir / name) for key, name in
+                            (("wrapper", "wrapper.mjs"), ("module", "kara_core.wasm"))}
         proposal["component_fields"] = list(config["component_defaults"])
         groups = proposal.setdefault("groups", {})
         grouped = {key for keys in groups.values() for key in keys}
@@ -285,7 +288,7 @@ def prepare(session, manifest, inherited=None):
         clip["continuous"] = supports_continuous
         window = segment_clip(clip, entry)
         proposal.update(schema)
-        update_size_fields(session, proposal)
+        validate_values(proposal, proposal["values"])
         if proposal.pop("material_fields_allowed", False):
             proposal.update(compile_job(
                 local, material_fields=True, values=proposal["values"], shared_scene="preview",
@@ -298,7 +301,7 @@ def prepare(session, manifest, inherited=None):
         window = segment_clip(clip, entry)
         proposal["hook"] = store_file(proposal["hook"], hook=True)
     for preset in proposal.get("presets", []):
-        validate_selection(session, proposal, {**proposal.get("values", {}), **preset["values"]})
+        validate_values(proposal, {**proposal.get("values", {}), **preset["values"]})
     directory = session.root / proposal["hook"]
     metadata = json.loads((directory / "textures.json").read_text())
     if "time" in metadata:
@@ -387,45 +390,6 @@ def compile_job(config, *, worker=None, **options):
         lock.release()
 
 
-@lru_cache(maxsize=128)
-def _measure_size(config, name, settings):
-    return compile_job(json.loads(config), worker="metadata", measure_size=name,
-                       values=json.loads(settings))["maximum"]
-
-
-def size_limits(session, proposal, values):
-    names = size_names(proposal.get("parameters", []))
-    if not names:
-        return {}
-    config = json.dumps(local_config(session, proposal), sort_keys=True)
-    settings = cache_values(proposal, values)
-    return {
-        name: _measure_size(config, name, json.dumps(
-            {k: v for k, v in settings.items() if k != name}, sort_keys=True,
-        ))
-        for name in names
-    }
-
-
-def validate_selection(session, proposal, values):
-    validate_values(proposal, values)
-    limits = size_limits(session, proposal, values)
-    for name, maximum in limits.items():
-        if maximum is None:
-            raise ValueError(f"{name}：当前字体和歌词在 50 px 时已超出排版区域")
-        if values[name] > maximum:
-            raise ValueError(f"{name}：当前排版最大字号为 {maximum} px")
-    return limits
-
-
-def update_size_fields(session, proposal):
-    limits = validate_selection(session, proposal, proposal["values"])
-    proposal["parameters"] = [
-        {**field, "low": MIN_BODY_SIZE, "high": limits[field["name"]], "step": 1} if field["name"] in limits else field
-        for field in proposal["parameters"]
-    ]
-
-
 def complete_review_values(proposal, supplied):
     """Older API clients send only the recipe fields. Use the published component settings."""
     values = {key: proposal["values"][key] for key in proposal.get("component_fields", ())}
@@ -446,8 +410,8 @@ def validate_values(proposal, values):
                 types = (int,) if field["kind"] == "int" else (int, float)
                 valid = type(value) in types and math.isfinite(value)
                 if valid and is_body_size(name, field["kind"]):
-                    if value < MIN_BODY_SIZE:
-                        raise ValueError(f"{name}：正文字号最小为 {MIN_BODY_SIZE} px")
+                    if value <= 0:
+                        raise ValueError(f"{name}：正文字号必须大于 0")
                 elif valid:
                     valid = field["low"] <= value <= field["high"]
             case "bool":
@@ -464,6 +428,8 @@ def validate_values(proposal, values):
 
 def local_config(session, proposal):
     config = json.loads((session.root / "configs" / proposal["config"]).read_text())
+    if proposal.get("compiler_stamp"):
+        config["compiler_stamp"] = proposal["compiler_stamp"]
     return resolve_config(session.root, config)
 
 
@@ -535,8 +501,6 @@ def resource_path(proposal, values):
 def portable_bundle(session, proposal, values):
     """Export a browser-compilable portable_scene JSON + content-addressed font files."""
     config = local_config(session, proposal)
-    if "compiler_stamp" in proposal:
-        config["compiler_stamp"] = proposal["compiler_stamp"]
     cached_vals = cache_values(proposal, values)
     key = hashlib.sha256(
         json.dumps(
@@ -578,8 +542,6 @@ def portable_bundle(session, proposal, values):
 def compiled(session, proposal, values, *, prefetch=False):
     """Resolve relative immutable source paths only in the trusted service."""
     config = local_config(session, proposal)
-    if "compiler_stamp" in proposal:
-        config["compiler_stamp"] = proposal["compiler_stamp"]
     clip = proposal["clip"]
     target = session.root / resource_path(proposal, values)
     if not target.exists():

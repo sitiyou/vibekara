@@ -28,7 +28,7 @@ export function unpackResources(buffer) {
   return { meta, frag, mask, data };
 }
 
-export function createWasmCompiler(stamp = "") {
+export function createWasmCompiler(stamp, assets) {
   let worker = null;
   let seq = 0;
   const pending = new Map();
@@ -74,8 +74,8 @@ export function createWasmCompiler(stamp = "") {
         pending.set(id, { resolve, reject });
         w.postMessage({
           id,
-          wrapperUrl: resolveUrl("wasm/wrapper.mjs" + version),
-          wasmUrl: resolveUrl("wasm/kara_core.wasm" + version),
+          wrapperUrl: resolveUrl(assets?.wrapper ?? "wasm/wrapper.mjs" + version),
+          wasmUrl: resolveUrl(assets?.module ?? "wasm/kara_core.wasm" + version),
           sceneUrl: resolveUrl(sceneUrl),
           fonts: (fonts ?? []).map((f) => ({
             url: resolveUrl(f.url),

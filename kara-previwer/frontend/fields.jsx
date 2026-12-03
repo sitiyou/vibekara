@@ -16,6 +16,26 @@ function rgb(color) {
   return ctx.fillStyle.slice(1).toUpperCase();
 }
 
+export function sizeSlider(field, tracks, values) {
+  const current = values[field.name];
+  const upper = [];
+  for (const [i, track] of (tracks ?? []).entries()) {
+    const prefix = `track.${i + 1}.`;
+    if (field.name !== "size" && field.name !== prefix + "size") continue;
+    const ratio = (values[prefix + "ruby_percent"] ?? values.ruby_percent ?? track.rubyPercent) / 100;
+    const spacing = values[prefix + "spacing"] ?? values.spacing ?? track.spacing;
+    const [along, across] = track.extent;
+    const available = along - spacing * Math.max(0, track.count - 1);
+    const alongLimit = available / Math.max(1, track.body, track.ruby * ratio);
+    const acrossLimit = across / (track.rows * (track.ruby ? 1 + ratio : 1));
+    upper.push(Math.floor(Math.min(alongLimit, acrossLimit)));
+  }
+  const estimate = Math.max(1, upper.length ? Math.min(...upper) : field.high ?? field.default);
+  const low = Math.min(current, Math.max(1, Math.floor(Math.min(estimate, field.default) / 2)));
+  const high = Math.max(current, low + 1, estimate);
+  return { ...field, low, high, suggested: true };
+}
+
 function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSize }) {
   const input = useRef(null);
   const [draft, setDraft] = useState(null);
@@ -34,15 +54,6 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
     return () => slider.removeEventListener("change", commit);
   }, [change, onDraft, onCommit, value, field.high]);
 
-  if (field.measured && field.high == null) return <output>{value} px</output>;
-  if (field.measured && value < field.low) {
-    return <button type="button" className="btn btn-sm" onClick={() => change(field.low)}>调至 {field.low} px</button>;
-  }
-  if (field.measured && value > field.high) {
-    return <button type="button" className="btn btn-sm" onClick={() => change(field.high)}>
-      {value} px · 调至上限 {field.high} px
-    </button>;
-  }
   const shown = draft ?? value;
   const pct =
     100 * Math.min(1, Math.max(0, (shown - field.low) / (field.high - field.low || 1)));
@@ -54,7 +65,7 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
         id={id}
         className="studio-range"
         type="range"
-        title={field.measured ? `可用字号 ${field.low}–${field.high} px` : undefined}
+        title={field.suggested ? `建议字号 ${field.low}–${field.high} px` : undefined}
         min={field.low}
         max={field.high}
         step={field.step || (field.kind === "int" ? 1 : 0.01)}
@@ -68,12 +79,26 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
           }
         }}
       />
-      <output htmlFor={id}>
+      {field.suggested ? <label className="size-number">
+        <input type="number" aria-label={field.caption + "数值"} key={shown} defaultValue={shown}
+          step={field.kind === "int" ? 1 : "any"} min={field.kind === "int" ? 1 : 0}
+          onInput={(e) => e.currentTarget.setCustomValidity("")}
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          onBlur={(e) => {
+            const el = e.currentTarget;
+            if (el.valueAsNumber > 0 && el.validity.valid) {
+              if (el.valueAsNumber !== value) change(el.valueAsNumber);
+            } else {
+              el.setCustomValidity(field.kind === "int" ? "请输入正整数" : "请输入大于零的字号");
+              el.reportValidity();
+              el.value = value;
+            }
+          }} /> px
+      </label> : <output htmlFor={id}>
         {shown}
         {field.suffix || (/^(track\.\d+\.)?size$/.test(field.name) ? " px" : "")}
-        {field.measured && `（上限 ${field.high} px）`}
         {referenceSize != null && ` · ${Math.round((shown * referenceSize) / 100)} px`}
-      </output>
+      </output>}
     </>
   );
 }

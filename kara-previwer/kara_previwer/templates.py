@@ -17,12 +17,12 @@ if TYPE_CHECKING:
 from namioto.params import Field
 
 from . import timing
-from .font_sizes import MIN_BODY_SIZE, is_body_size
+from .font_sizes import is_body_size
 from .timing import TemplateSong
 
 
-def body_size_field(field, *, minimum=MIN_BODY_SIZE):
-    return replace(field, default=max(minimum, field.default), low=minimum, high=math.inf, step=1)
+def body_size_field(field):
+    return replace(field, low=0, high=math.inf, step=1)
 
 
 def parameter_value(field: Field, value):
@@ -41,6 +41,8 @@ def parameter_value(field: Field, value):
         if isinstance(value, bool):
             raise ValueError("expected a number")
         number = float(value)
+        if is_body_size(field.name, field.kind) and number <= 0:
+            raise ValueError("body size must be positive")
         if not math.isfinite(number) or not field.low <= number <= field.high:
             raise ValueError(f"expected {field.low:g}..{field.high:g}")
         if field.kind == "int" and not number.is_integer():
@@ -98,7 +100,7 @@ class Registry:
         if not id or id in self.templates:
             raise ValueError(f"duplicate or empty template {id!r}: {self.origins.get(id)} and {self.source}")
         fields = tuple(
-            body_size_field(field, minimum=0) if is_body_size(field.name, field.kind) else field
+            body_size_field(field) if is_body_size(field.name, field.kind) else field
             for field in parameters
         )
         if len({f.name for f in fields}) != len(fields) or not callable(build):

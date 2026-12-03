@@ -28,8 +28,6 @@ from .bundle import (
     portable_bundle,
     resource_path,
     segment_clip,
-    size_limits,
-    validate_selection,
     validate_values,
 )
 from .preferences import Preferences
@@ -189,10 +187,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(values, dict):
                 raise ValueError("invalid parameter snapshot")
             values = data["values"] = complete_review_values(proposal, values)
-            if route == "size-limits":
-                validate_values(proposal, values)
-                return self.respond(size_limits(session, proposal, values))
-            validate_selection(session, proposal, values)
+            validate_values(proposal, values)
             # Agent only receives values actually rendered by this revision.
             clip = editing_clip(proposal, values)
             window = preview_window(
@@ -258,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     clip = editing_clip(design, frame["values"])
                     frame["values"] = complete_review_values(design, frame["values"])
-                    validate_selection(session, design, frame["values"])
+                    validate_values(design, frame["values"])
                     if (frame["fps"], frame["start"], frame["clip"]) != (
                         clip["fps"],
                         clip["start"],
@@ -355,18 +350,26 @@ class Handler(BaseHTTPRequestHandler):
         if route in {"wasm/kara_core.wasm", "wasm/wrapper.mjs"}:
             name = route.removeprefix("wasm/")
             path = wasm_asset_path(name)
-            immutable = True
+            stamp = parse_qs(url.query).get("v", [""])[0]
+            if stamp:
+                import kara_templater
+
+                from .compiler import compiler_stamp
+
+                if stamp != compiler_stamp(kara_templater.__file__):
+                    raise ValueError("此评审需要原编译器，请切回原环境或重新发布")
+            immutable = bool(stamp)
             content_type = (
                 "application/wasm"
                 if name.endswith(".wasm")
                 else "text/javascript; charset=utf-8"
             )
         elif re.fullmatch(
-            r"assets/[a-f0-9]{64}(?:\.(?:png|jpeg|jpg|webp|ogg|wav|m4a|mp3|mp4|webm|font|scene\.json)|/(?:scene.frag|textures.json|KARA(?:MASK|DATA).bin))",
+            r"assets/[a-f0-9]{64}(?:\.(?:png|jpeg|jpg|webp|ogg|wav|m4a|mp3|mp4|webm|font|wasm|mjs|scene\.json)|/(?:scene.frag|textures.json|KARA(?:MASK|DATA).bin))",
             route,
         ):
             path = session.root / route
-            immutable = route.endswith((".font", ".scene.json"))
+            immutable = route.endswith((".font", ".scene.json", ".wasm", ".mjs"))
             if route.endswith(".scene.json"):
                 content_type = "application/json; charset=utf-8"
             elif route.endswith(".font"):

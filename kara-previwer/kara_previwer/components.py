@@ -7,7 +7,6 @@ from urllib.parse import quote
 from kara_templater import Scene, TransitionKind
 from namioto.params import Field
 
-from .font_sizes import MIN_BODY_SIZE
 from .templates import body_size_field, parameter_value
 
 CUES = {
@@ -62,7 +61,6 @@ def tracks(draws):
 
 class Controls:
     def __init__(self, edits, declared):
-        self.source_sizes = {}
         self.edits = edits
         self.declared = declared
         self.fields = []
@@ -125,7 +123,9 @@ def cue_controls(track, name, cue, controls, prefix, group):
             if selected in ("above", "below"):
                 cue["lineEdge"] = selected
 
-    body = float(track["layout"].get("size", 100))
+    from kara_templater.types import DEFAULT_LYRIC_SIZE
+
+    body = float(track["layout"].get("size", DEFAULT_LYRIC_SIZE))
     fixed = cue.get(SIZE_KEYS[original])
     ratio = (
         fixed / body
@@ -259,7 +259,7 @@ def paint_control(controls, group, prefix, paint, key, caption):
             paint[key] = int(value, 16) << 8 | (packed & 255)
 
 
-def inspect_components(payload, edits, declared=(), *, minimum_size=MIN_BODY_SIZE):
+def inspect_components(payload, edits, declared=()):
     controls = Controls(edits, declared)
     for index, track in enumerate(tracks(payload["draws"]), 1):
         prefix = f"track.{index}."
@@ -267,11 +267,9 @@ def inspect_components(payload, edits, declared=(), *, minimum_size=MIN_BODY_SIZ
         layout = track.get("layout", {})
         size = layout.get("size")
         if isinstance(size, (int, float)) and "size" not in declared and prefix + "size" not in declared:
-            controls.source_sizes[prefix + "size"] = size
             selected = controls.value(
                 group,
-                body_size_field(Field(prefix + "size", "float", size, "正文字号", suffix=" px"),
-                                minimum=minimum_size),
+                body_size_field(Field(prefix + "size", "float", size, "正文字号", suffix=" px")),
             )
             if selected != size:
                 layout["size"] = selected
@@ -363,8 +361,7 @@ class ReviewedScene(Scene):
         super().__init__(width=scene.width, height=scene.height, fps=scene.fps)
         self.source = scene
         self.payload = deepcopy(scene.to_portable())
-        # Rendering also serves saved snapshots, whose exact selection must be replayed.
-        inspect_components(self.payload, edits, declared, minimum_size=0)
+        inspect_components(self.payload, edits, declared)
 
     def to_portable(self, *, max_bytes=None):
         payload = dict(self.payload, sourceFps=self.fps)

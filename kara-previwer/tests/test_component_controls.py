@@ -81,48 +81,58 @@ def test_font_inputs_keep_arbitrary_names_and_scale_ruby_with_body():
     assert track["output"]["color"] == 0xFEDCBA80
 
 
-def test_body_size_limit_measures_all_rows_with_the_selected_font_and_region():
-    from kara_previwer.font_sizes import fits_region, maximum_body_size
-    from kara_templater import (
-        LyricSegment,
-        LyricSource,
-        LyricUnit,
-        Rect,
-        Scene,
-        Track,
-        layout_tracks,
-    )
+def test_size_suggestions_use_only_text_and_track_geometry():
+    from kara_previwer.font_sizes import size_tracks
 
-    def line(text, start):
-        return LyricSource(str(start), start, start + 1, text, (
-            LyricUnit(0, len(text), (LyricSegment(start, start + 1),)),
-        ))
-
-    def scene(size, font="sans-serif", width=1280):
-        return Scene(width=1280, height=720).add(Track(
-            source=(line("i", 1), line("i" * 24, 8)), size=size, font=font,
-            region=Rect(0, 0, width, 720),
-        )).to_portable()
-
-    def limit(font, width):
-        return maximum_body_size("track.1.size", lambda size: scene(size, font, width))
-
-    upper = limit("monospace", 1280)
-    assert 50 < upper < limit("sans-serif", 1280)
-    assert limit("monospace", 800) < upper
-    assert limit("monospace", 100) is None
-    for candidate, expected in [(upper, True), (upper + 1, False)]:
-        track = scene(candidate, "monospace")["draws"][0]["track"]
-        assert fits_region(track, layout_tracks([track])["tracks"][0]) is expected
+    track = {"layout": {"size": 40, "vertical": True, "track": {"region": [0, 0, 300, 640]}},
+             "source": {"lines": [{"text": "星a", "units": [{"segments": [{"reading": "ほし"}]}]}]}}
+    [summary] = size_tracks({"width": 720, "height": 720, "draws": [{"track": track}]})
+    assert summary["extent"] == [640, 300]
+    assert (summary["body"], summary["ruby"], summary["count"]) == (1.55, 2, 2)
 
 
-def test_generated_body_size_starts_at_the_floor_even_when_the_template_is_smaller():
+def test_generated_body_size_preserves_finite_positive_values():
     import pytest
 
     graph = {"draws": [{"track": {"layout": {"size": 40}, "output": {}}}]}
     fields = inspect_components(graph, {})
     size = next(field for field in fields.fields if field.name == "track.1.size")
-    assert size.default == size.low == graph["draws"][0]["track"]["layout"]["size"] == 50
-    assert fields.source_sizes == {"track.1.size": 40}
-    with pytest.raises(ValueError):
-        inspect_components(graph, {"track.1.size": 49})
+    assert size.default == graph["draws"][0]["track"]["layout"]["size"] == 40
+    for bad in (0, -1, float("nan")):
+        with pytest.raises(ValueError):
+            inspect_components(graph, {"track.1.size": bad})
+
+
+def test_ass_size_estimate_counts_karaoke_body_and_ruby():
+    from kara_previwer.font_sizes import size_tracks
+    from kara_templater import Document, Track
+
+    doc = Document.parse(
+        "[Script Info]\nPlayResX: 720\nPlayResY: 720\n[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        r"Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\k40}森|も{\k30}#|り"
+    )
+    [summary] = size_tracks({"width": 720, "height": 720, "draws": [{"track": Track(source=doc).to_portable()}]})
+    assert (summary["body"], summary["ruby"], summary["count"]) == (1, 2, 1)
+
+
+def test_ass_size_estimate_uses_native_record_ids_and_style_selection():
+    from kara_previwer.font_sizes import size_tracks
+    from kara_templater import Document, SourceFilter, Track
+
+    text = """[Script Info]
+PlayResX: 720
+PlayResY: 720
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,A,,0,0,0,,{\\k100}日
+Dialogue: 0,0:00:03.00,0:00:04.00,B,,0,0,0,,{\\k100}日本語
+"""
+    doc = Document.parse(text)
+    track = Track(source=doc, select=SourceFilter(styles=("B",))).to_portable()
+    track["layout"]["track"]["records"] = [doc.events[1].record_index]
+    [summary] = size_tracks({"width": 720, "height": 720, "draws": [{"track": track}]})
+    assert summary["count"] == 3
+    track["layout"]["track"]["records"] = [doc.events[0].record_index]
+    [empty] = size_tracks({"width": 720, "height": 720, "draws": [{"track": track}]})
+    assert empty["count"] == 0

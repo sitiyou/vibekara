@@ -1,8 +1,7 @@
-"""Measure whole-song body size controls against their track layout regions."""
+"""Collect inexpensive text and region estimates for the review sliders."""
 
 import re
-
-MIN_BODY_SIZE = 50
+from unicodedata import combining, east_asian_width
 
 
 def is_body_size(name, kind):
@@ -13,45 +12,54 @@ def size_names(parameters):
     return [f["name"] for f in parameters if is_body_size(f["name"], f["kind"])]
 
 
-def fits_region(track, measured):
-    width, height = measured["width"], measured["height"]
-    x, y, w, h = track["layout"].get("track", {}).get("region", (0, 0, width, height))
-    left, top = max(0, x), max(0, y)
-    right, bottom = min(width, x + w), min(height, y + h)
-    for row in measured["lines"]:
-        dx, dy = row["position"]
-        x, y, w, h = row["layout"]["bounds"]
-        if dx + x < left or dy + y < top or dx + x + w > right or dy + y + h > bottom:
-            return False
-    return True
+def text_width(text):
+    return sum(1 if east_asian_width(c) in ("F", "W") else 0.55 for c in text if not combining(c))
 
 
-def maximum_body_size(name, scene_at):
-    """Probe the same template and component edits used to render the candidate."""
-    from kara_templater import layout_tracks
+def size_tracks(payload):
+    from kara_templater import Document
+    from kara_templater.types import DEFAULT_LYRIC_SIZE
 
     from .components import tracks
 
-    def measure(scene):
-        parts = list(tracks(scene["draws"]))
-        if name != "size":
-            parts = [parts[int(name.split(".")[1]) - 1]]
-        measured = layout_tracks(parts)["tracks"] if parts else []
-        return all(fits_region(track, result) for track, result in zip(parts, measured, strict=True))
-
-    low = MIN_BODY_SIZE
-    scene = scene_at(low)
-    if not measure(scene):
-        return None
-    # One canvas extent also bounds controls on empty tracks or empty songs.
-    ceiling = max(scene["width"], scene["height"])
-    high = min(low * 2, ceiling)
-    while high > low and measure(scene_at(high)):
-        low, high = high, min(high * 2, ceiling)
-    while high - low > 1:
-        middle = (high + low) // 2
-        if measure(scene_at(middle)):
-            low = middle
-        else:
-            high = middle
-    return low
+    summary = []
+    for track in tracks(payload["draws"]):
+        layout = track["layout"]
+        options = layout.get("track", {})
+        source = track["source"]
+        lines = source.get("lines", []) if isinstance(source, dict) else []
+        ass = source.get("ass") if isinstance(source, dict) else source
+        if not lines and ass:
+            lines = []
+            styles = options.get("select", {}).get("style")
+            records = options.get("records")
+            for event in Document.parse(ass).events:
+                if event.kind != "dialogue" or (styles and event.style not in styles):
+                    continue
+                if records is not None and event.record_index not in records:
+                    continue
+                body_parts, readings = [], []
+                for chunk in re.split(r"\{[^}]*\}", event.text):
+                    base, _, reading = chunk.partition("|")
+                    if base != "#":
+                        body_parts.append(base.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " "))
+                    readings.append({"reading": reading})
+                lines.append({"text": "".join(body_parts), "units": [{"segments": readings}]})
+        width, height = payload["width"], payload["height"]
+        x, y, w, h = options.get("region", [0, 0, width, height])
+        extent = [min(width, x + w) - max(0, x), min(height, y + h) - max(0, y)]
+        if layout.get("vertical"):
+            extent.reverse()
+        body = ruby = count = 0
+        for line in lines:
+            text = line["text"]
+            body = max(body, text_width(text))
+            count = max(count, len(text))
+            readings = (seg.get("reading") or "" for unit in line.get("units", []) for seg in unit["segments"])
+            ruby = max(ruby, sum(text_width(reading) for reading in readings))
+        summary.append({
+            "extent": extent, "body": body, "ruby": ruby, "count": count,
+            "rows": options.get("rows", 2), "spacing": layout.get("spacing", 0),
+            "rubyPercent": 100 * layout["rubyStyle"]["size"] / layout.get("size", DEFAULT_LYRIC_SIZE) if "rubyStyle" in layout else 50,
+        })
+    return summary

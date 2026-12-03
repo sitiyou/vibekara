@@ -7,7 +7,6 @@ import sys
 import tempfile
 import traceback
 from contextlib import redirect_stdout
-from copy import deepcopy
 from dataclasses import asdict, replace
 from functools import lru_cache
 from pathlib import Path
@@ -78,14 +77,22 @@ def build_scene(recipe, song, values, edits=None):
     return scene
 
 
+COMPILER_FILES = {".py", ".so", ".pyd", ".dll", ".dylib", ".wasm", ".mjs"}
+
+
+@lru_cache(maxsize=256)
+def file_digest(path, stamp):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
+
+
 def compiler_stamp(package_file):
     root = Path(package_file).parent
     digest = hashlib.sha256()
     for path in sorted(root.rglob("*")):
-        if path.suffix in {".py", ".so", ".pyd", ".dll", ".dylib", ".wasm", ".mjs"}:
+        if path.suffix in COMPILER_FILES:
             digest.update(path.relative_to(root).as_posix().encode())
-            with path.open("rb") as stream:
-                digest.update(hashlib.file_digest(stream, "sha256").digest())
+            digest.update(file_digest(path, module_stamp(path)))
     return digest.hexdigest()
 
 
@@ -204,6 +211,11 @@ def _export_scene(scene, prepared, output, *, fps, start, duration, resources_ou
 
 
 def run(job, *, prepared_song=None):
+    import kara_templater
+
+    expected = job.get("compiler_stamp")
+    if expected and expected != compiler_stamp(kara_templater.__file__):
+        raise ValueError("Compiler differs from the reviewed build. Use the original compiler or review again.")
     recipe = load_recipe(job["script"], job["template"])
     if not recipe.semantic or "hook" not in recipe.formats:
         raise ValueError("review requires a recipe registered with semantic=True and Hook support")
@@ -211,12 +223,6 @@ def run(job, *, prepared_song=None):
     defaults = job.get("component_defaults", {})
     edits = {key: supplied[key] for key in defaults if key in supplied and supplied[key] != defaults[key]}
     recipe_values = {key: value for key, value in supplied.items() if key not in defaults}
-    if job.get("describe"):
-        from kara_previwer.font_sizes import MIN_BODY_SIZE, is_body_size
-
-        for field in recipe.parameters:
-            if is_body_size(field.name, field.kind):
-                recipe_values.setdefault(field.name, max(MIN_BODY_SIZE, field.default))
     values = recipe.resolve(recipe_values)
     timing = timing_key(job)
     if prepared_song is not None:
@@ -227,40 +233,23 @@ def run(job, *, prepared_song=None):
         song = load_timing_directory(job["song_input"])
     else:
         song = load_song(*timing)
-    if name := job.get("measure_size"):
-        from kara_previwer.components import inspect_components
-        from kara_previwer.font_sizes import maximum_body_size
-
-        base = None if name in values else recipe.build(song, values).to_portable()
-
-        def scene_at(size):
-            if base is None:
-                trial = recipe.resolve({**values, name: size})
-                payload = recipe.build(song, trial).to_portable()
-                inspect_components(payload, edits, trial)
-            else:
-                payload = deepcopy(base)
-                inspect_components(payload, {**edits, name: size}, values)
-            return payload
-
-        return {"maximum": maximum_body_size(name, scene_at)}
     if job.get("describe"):
-        import kara_templater
-
         from kara_previwer.components import inspect_components
+        scene = build_scene(recipe, song, values)
+        from kara_previwer.font_sizes import is_body_size, size_tracks
         from kara_previwer.templates import parameter_value
 
-        scene = build_scene(recipe, song, values)
-        controls = inspect_components(scene.to_portable(), {}, values)
+        payload = scene.to_portable()
+        controls = inspect_components(payload, {}, values)
         component_defaults = {f.name: f.default for f in controls.fields}
-        component_defaults.update(controls.source_sizes)
         selected = {f.name: parameter_value(f, supplied.get(f.name, f.default)) for f in controls.fields}
         parameters = [asdict(field) for field in (*recipe.parameters, *controls.fields)]
         for field in parameters:
             if is_body_size(field["name"], field["kind"]):
-                field.update(low=MIN_BODY_SIZE, default=max(MIN_BODY_SIZE, field["default"]), high=None)
+                field.update(low=0, high=None)
         return {
             "continuous_resources": True,
+            "size_tracks": size_tracks(payload) if any(is_body_size(f["name"], f["kind"]) for f in parameters) else [],
             "parameters": parameters,
             "values": {**values, **selected},
             "component_defaults": component_defaults,
@@ -270,6 +259,7 @@ def run(job, *, prepared_song=None):
                 field.kind in ("color", "int", "float") for field in recipe.parameters
             ),
             "compiler_stamp": compiler_stamp(kara_templater.__file__),
+            "wasm_dir": str(kara_templater.wasm_assets_dir()),
         }
     resolved = {**values, **defaults, **edits}
     if job.get("warm"):
@@ -401,5 +391,10 @@ if __name__ == "__main__":
                 result = {"result": run_request(job)}
         except Exception:  # noqa: BLE001 - report template errors across the subprocess boundary
             result = {"error": traceback.format_exc()}
+        if "kara_templater" in sys.modules:
+            root = Path(sys.modules["kara_templater"].__file__).parent
+            for path in root.iterdir():
+                if path.suffix in {".so", ".pyd", ".dll", ".dylib"} and path not in watched:
+                    watched[path] = module_stamp(path)
         track_producer_modules(watched)
         print(json.dumps(result), flush=True)
