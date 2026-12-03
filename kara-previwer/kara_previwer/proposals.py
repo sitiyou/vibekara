@@ -18,82 +18,19 @@ CATALOG = {
     "parameters": ["choice", "color", "bool", "int", "float", "text"],
 }
 
-def resolve_font(name):
-    """Keep the requested name separate from the face picked for the default weight."""
-    if not isinstance(name, str) or not name.strip():
-        return None
-    try:
-        from kara_templater import resolve_font as kt_resolve_font
-
-        face = kt_resolve_font(name)
-    except (ImportError, OSError, RuntimeError, ValueError):
-        return None
-    family = str(face.get("family", ""))
-    style = str(face.get("style", ""))
-    match = face.get("match")
-    if match is None:
-        # Older wheels expose the selected face but omit name-match metadata.
-        names = (family, "sans", "sans-serif", "system-ui",
-                 "serif", "mono", "monospace", "cursive", "fantasy")
-        match = "legacy" if name.casefold() in {n.casefold() for n in names} else "fallback"
-    result = {
-        "match": match,
-        "family": family,
-        "fullname": f"{family} {style}".strip(),
-        "style": style,
-        "index": str(face.get("index", 0)),
-    }
-    if "path" in face:
-        result["path"] = str(face["path"])
-    return result
-
-
-def check_fonts(proposal, values):
-    for field, options in proposal.get("fonts", {}).items():
-        face = resolve_font(values[field])
-        if not face or face["match"] == "fallback" or values[field] not in options:
-            available = [name for name in options if (choice := resolve_font(name)) and choice["match"] != "fallback"]
-            fallback = f"。实际回退到 {face['fullname']}" if face and face["match"] == "fallback" else ""
-            raise ValueError(
-                f"字体不可用，请重新选择 {field}（{values[field]}）{fallback}。候选：{', '.join(available) or '请安装所需字体'}"
-            )
-
-
-def refresh_fonts(p):
-    """List available names and report their current default faces for display."""
-    fields = {f["name"] for f in p.get("parameters", [])}
-    for field, options in p.get("fonts", {}).items():
-        if field not in fields or not isinstance(options, list):
-            raise ValueError("invalid fonts field")
-        available = []
-        for name in options:
-            face = resolve_font(name)
-            if face and face["match"] != "fallback":
-                p.setdefault("faces", {})[name] = face
-                available.append(name)
-        p["fonts"][field] = available
-
-
-def decorate(p, *, require_selected=True):
+def decorate(p):
     names = {f["name"] for f in p["parameters"]}
+    suggestions = p.setdefault("fonts", {})
     for f in p["parameters"]:
-        if f["name"].lower() in {"font", "fontname", "font_family"}:
-            fonts = p.setdefault("fonts", {})
-            fonts.setdefault(
-                f["name"],
-                list(
-                    dict.fromkeys(
-                        [
-                            p["values"][f["name"]],
-                            "Noto Serif CJK JP",
-                            "Noto Sans CJK JP",
-                        ]
-                    )
-                ),
-            )
-    refresh_fonts(p)
-    if require_selected:
-        check_fonts(p, p["values"])
+        name = f["name"]
+        if f["kind"] == "text" and (
+            name.lower() in {"font", "fontname", "font_family", "ruby_font"}
+            or re.fullmatch(r"track\.\d+\.(font|rubyFont)", name)
+        ):
+            suggestions.setdefault(name, [])
+    for field, options in suggestions.items():
+        if field not in names or not isinstance(options, list):
+            raise ValueError("invalid fonts field")
     for group in [p.get("focus", []), *p.get("groups", {}).values()]:
         if not isinstance(group, list) or not set(group) <= names:
             raise ValueError("unknown focus or group field")
@@ -184,7 +121,6 @@ def revise(session, base, token, patch, directory=Path(".")):
         candidate = {**values, name: value}
         try:
             validate_values(option, candidate)
-            check_fonts(option, candidate)
             values = candidate
         except ValueError:
             dropped.append(name)

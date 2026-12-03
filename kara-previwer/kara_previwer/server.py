@@ -27,10 +27,10 @@ from .bundle import (
     portable_bundle,
     resource_path,
     segment_clip,
-    validate_values,
+    complete_review_values,
 )
 from .preferences import Preferences
-from .proposals import check_fonts, decorate, reuse, save_package, selected
+from .proposals import decorate, reuse, save_package, selected
 from .store import Conflict, Session
 
 
@@ -186,16 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             values = data["values"]
             if not isinstance(values, dict):
                 raise ValueError("invalid parameter snapshot")
-            validate_values(proposal, values)
-            if (
-                any(
-                    f["name"].lower() in {"font", "fontname", "font_family"}
-                    for f in proposal["parameters"]
-                )
-                and "fonts" not in proposal
-            ):
-                decorate(proposal, require_selected=False)
-            check_fonts(proposal, values)
+            values = data["values"] = complete_review_values(proposal, values)
             # Agent only receives values actually rendered by this revision.
             clip = editing_clip(proposal, values)
             window = preview_window(
@@ -260,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                         state["revisions"][revision - 1], frame.get("direction", 0)
                     )
                     clip = editing_clip(design, frame["values"])
-                    validate_values(design, frame["values"])
+                    frame["values"] = complete_review_values(design, frame["values"])
                     if (frame["fps"], frame["start"], frame["clip"]) != (
                         clip["fps"],
                         clip["start"],
@@ -299,6 +290,13 @@ class Handler(BaseHTTPRequestHandler):
             version = int(query.get("version", ["0"])[0])
             direction = int(query.get("direction", ["0"])[0])
             return self.respond(candidate_card(session.root, version, direction))
+        if route == "font-families":
+            try:
+                result = subprocess.run(["fc-list", "--format=%{family[0]}\n"], capture_output=True,
+                                        text=True, check=True, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                return self.respond([])
+            return self.respond(sorted(set(result.stdout.splitlines()), key=str.casefold))
         if route == "state":
             after = parse_qs(url.query).get("after")
             state = session.state(after=int(after[0]) if after else None)
@@ -315,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
                             )
             for revision in state["revisions"]:
                 for option in [revision, *revision.get("directions", [])]:
-                    decorate(option, require_selected=False)
+                    decorate(option)
             return self.respond(state)
         if route == "preferences":
             return self.respond(Preferences().read())

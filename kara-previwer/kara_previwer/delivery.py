@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .bundle import compile_job, local_config, portable_bundle, resolve_config
 from .compiler import font_layers
-from .proposals import check_fonts, selected
+from .proposals import selected
 
 
 def delivery_rate(value: str) -> int | float:
@@ -114,8 +114,6 @@ def snapshot(session, proposal, item, fps, destination):
 
 def build_hook(config, source, values, fps: float, output: Path, *, reviewed=None):
     """Publish the complete Hook and preserve the previous file on build failure."""
-    if reviewed is None:
-        check_fonts(source, values)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         staged = Path(tmp).resolve() / output.name

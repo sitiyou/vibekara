@@ -68,8 +68,13 @@ _scene = None
 _prepared = None
 
 
-def build_scene(recipe, song, values):
-    return recipe.build(song, values)
+def build_scene(recipe, song, values, edits=None):
+    scene = recipe.build(song, values)
+    if edits:
+        from kara_previwer.components import ReviewedScene
+
+        return ReviewedScene(scene, edits, values)
+    return scene
 
 
 def compiler_stamp(package_file):
@@ -83,7 +88,7 @@ def compiler_stamp(package_file):
     return digest.hexdigest()
 
 
-def shared_scene(job, recipe, song, values, timing):
+def shared_scene(job, recipe, song, values, timing, edits):
     global _scene_key, _scene, _prepared
     key = (
         job["script"],
@@ -91,13 +96,14 @@ def shared_scene(job, recipe, song, values, timing):
         job.get("compiler_stamp"),
         timing,
         tuple(sorted(values.items())),
+        tuple(sorted(edits.items())),
     )
     if key != _scene_key:
         if job.get("cached_only"):
             return None, None
         if _prepared is not None:
             _prepared.close()
-        built = build_scene(recipe, song, values)
+        built = build_scene(recipe, song, values, edits)
         prep = built.prepare()
         _scene_key, _scene, _prepared = key, built, prep
     return _scene, _prepared
@@ -196,19 +202,11 @@ def run(job, *, prepared_song=None):
     recipe = load_recipe(job["script"], job["template"])
     if not recipe.semantic or "hook" not in recipe.formats:
         raise ValueError("review requires a recipe registered with semantic=True and Hook support")
-    values = recipe.resolve(job.get("values", {}))
-    if job.get("describe"):
-        import kara_templater
-
-        return {
-            "continuous_resources": True,
-            "parameters": [asdict(field) for field in recipe.parameters],
-            "values": values,
-            "material_fields_allowed": recipe.validate is None and any(
-                field.kind in ("color", "int", "float") for field in recipe.parameters
-            ),
-            "compiler_stamp": compiler_stamp(kara_templater.__file__),
-        }
+    supplied = job.get("values", {})
+    defaults = job.get("component_defaults", {})
+    edits = {key: supplied[key] for key in defaults if key in supplied and supplied[key] != defaults[key]}
+    recipe_values = {key: value for key, value in supplied.items() if key not in defaults}
+    values = recipe.resolve(recipe_values)
     timing = timing_key(job)
     if prepared_song is not None:
         song = prepared_song
@@ -218,10 +216,32 @@ def run(job, *, prepared_song=None):
         song = load_timing_directory(job["song_input"])
     else:
         song = load_song(*timing)
+    if job.get("describe"):
+        import kara_templater
+        from kara_previwer.components import inspect_components
+        from kara_previwer.templates import parameter_value
+
+        scene = build_scene(recipe, song, values)
+        controls = inspect_components(scene.to_portable(), {}, values)
+        component_defaults = {f.name: f.default for f in controls.fields}
+        selected = {f.name: parameter_value(f, supplied.get(f.name, f.default)) for f in controls.fields}
+        return {
+            "continuous_resources": True,
+            "parameters": [asdict(field) for field in (*recipe.parameters, *controls.fields)],
+            "values": {**values, **selected},
+            "component_defaults": component_defaults,
+            "component_groups": controls.groups,
+            "visible_when": controls.visible_when,
+            "material_fields_allowed": recipe.validate is None and any(
+                field.kind in ("color", "int", "float") for field in recipe.parameters
+            ),
+            "compiler_stamp": compiler_stamp(kara_templater.__file__),
+        }
+    resolved = {**values, **defaults, **edits}
     if job.get("warm"):
         return {}
     if job.get("portable_output"):
-        scene = build_scene(recipe, song, values)
+        scene = build_scene(recipe, song, values, edits)
         portable, resolved_fonts = scene.export_portable()
         font_dir = Path(job["font_dir"])
         fonts = [
@@ -234,9 +254,9 @@ def run(job, *, prepared_song=None):
             json.dumps(portable, ensure_ascii=False, separators=(",", ":")),
             encoding="utf-8",
         )
-        return {"values": values, "fonts": fonts}
+        return {"values": resolved, "fonts": fonts}
     if job.get("shared_scene"):
-        scene, prepared = shared_scene(job, recipe, song, values, timing)
+        scene, prepared = shared_scene(job, recipe, song, values, timing, edits)
         if prepared is None:
             return {"miss": True}
         if job.get("prepare_scene"):
@@ -248,11 +268,11 @@ def run(job, *, prepared_song=None):
             song = replace(
                 song, preview_interval=(job["start"], job["start"] + job["duration"])
             )
-        scene = build_scene(recipe, song, values)
+        scene = build_scene(recipe, song, values, edits)
         prepared = None
     if job.get("reviewed_fonts") is not None:
         export_with_reviewed_fonts(scene, job["reviewed_fonts"], job["output"], job["fps"])
-        return {"values": values}
+        return {"values": resolved}
     _export_scene(
         scene,
         prepared,
@@ -262,7 +282,7 @@ def run(job, *, prepared_song=None):
         duration=job.get("duration"),
         resources_output=bool(job.get("resources_output")),
     )
-    return {"values": values}
+    return {"values": resolved}
 
 
 def module_stamp(path):

@@ -84,6 +84,10 @@ function App() {
   const [state, setState] = useState(null);
   const [proposal, setProposal] = useState(null);
   const [values, setValues] = useState({});
+  const [systemFonts, setSystemFonts] = useState([]);
+  useEffect(() => {
+    api("font-families").then(setSystemFonts).catch(() => {});
+  }, []);
   const [rangeDrafts, setRangeDrafts] = useState({});
   const [editTab, setEditTab] = useState("style");
   const [panelOpen, setPanelOpen] = useState(true);
@@ -443,15 +447,6 @@ function App() {
       !cached.current.has(geometryKey)
         ? { ...proposal.clip, segment_frames: proposal.clip.edit_segment_frames }
         : proposal.clip;
-    const unavailable = Object.entries(proposal.fonts || {}).find(
-      ([field, fonts]) => !fonts.includes(snapValues[field]),
-    );
-    if (unavailable) {
-      setReady(false);
-      setStatus("字体不可用，请重新选择 " + snapValues[unavailable[0]]);
-      return;
-    }
-
     const canUseWasm =
       typeof WebAssembly !== "undefined" &&
       typeof Worker !== "undefined" &&
@@ -941,6 +936,7 @@ function App() {
         key={f.name}
         field={f}
         fonts={proposal.fonts?.[f.name]}
+        systemFonts={systemFonts}
         sample={proposal.sample}
         value={values[f.name]}
         referenceSize={rangeDrafts[reference] ?? values[reference]}
@@ -960,15 +956,26 @@ function App() {
     );
   }
 
-  const focus = proposal?.focus;
+  const typography = (proposal?.parameters ?? []).filter((f) =>
+    /^(track\.\d+\.)?(font|ruby_font|rubyFont|size|ruby_percent)$/.test(f.name),
+  );
+  const focus = proposal?.focus ?? (proposal?.component_fields?.length
+    ? typography.map((f) => f.name)
+    : []);
+  const advanced = (proposal?.parameters ?? []).filter((f) => !focus.includes(f.name));
   const groups = proposal?.groups || {};
   const grouped = new Set(Object.values(groups).flat());
 
-  function renderFields(list) {
+  function renderFields(fields) {
+    const list = fields.filter((field) =>
+      Object.entries(proposal?.visible_when?.[field.name] || {}).every(
+        ([key, allowed]) => allowed.includes(values[key]),
+      ),
+    );
     return (
       <div className="property-groups">
         {Object.entries(groups).map(([groupTitle, ids]) => {
-          const members = list.filter((f) => ids.includes(f.name));
+          const members = ids.map((id) => list.find((f) => f.name === id)).filter(Boolean);
           return members.length ? (
             <section className="property-group" key={groupTitle}>
               <div className="property-heading">
@@ -1312,26 +1319,16 @@ function App() {
             {editTab === "style" && (
               <div className="legacy-section">
                 {canCompare && (
-                  <div className="legacy-directions">
-                    {allCandidates.map((p, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        className="legacy-direction-btn"
-                        aria-pressed={direction === i}
-                        onClick={() => choose(revision, null, i)}
-                        style={{
-                          "--direction-accent": [
-                            "#32b38c",
-                            "#ebb052",
-                            "#a78bfa",
-                          ][i % 3],
-                        }}
-                      >
-                        <strong>{p.title || p.template}</strong>
-                        {p.summary && <small>{p.summary}</small>}
-                      </button>
-                    ))}
+                  <div className="review-directions">
+                    <div className="direction-choices" role="group" aria-label="样式方案">
+                      {allCandidates.map((p, i) => (
+                        <button key={i} type="button" className="direction-choice"
+                          aria-pressed={direction === i} onClick={() => choose(revision, null, i)}>
+                          {p.title || p.template}
+                        </button>
+                      ))}
+                    </div>
+                    {proposal?.summary && <p>{proposal.summary}</p>}
                   </div>
                 )}
                 {!canCompare && proposal?.summary && (
@@ -1364,18 +1361,14 @@ function App() {
                     (f) => !focus?.length || focus.includes(f.name),
                   ),
                 )}
-                {focus?.length > 0 && (
+                {focus.length > 0 && advanced.length > 0 && (
                   <details className="studio-details">
                     <summary>
                       <ChevronRight />
-                      全部参数
+                      高级选项
                     </summary>
                     <div className="studio-details-body">
-                      {renderFields(
-                        proposal.parameters.filter(
-                          (f) => !focus.includes(f.name),
-                        ),
-                      )}
+                      {renderFields(advanced)}
                     </div>
                   </details>
                 )}

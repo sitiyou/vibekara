@@ -97,9 +97,13 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 `wait_for_events.py` 与 `pending_events.py` 返回的 `session_dir` 是本机绝对路径。把它与每条批注的 `image`、`annotated` 相连即可读取原图和标记图。多个完整候选可放在 manifest 的 `presets` 数组中，每项含 `title` 和对当前方案的 `values` 覆盖。比较旧版时仍可明确采用该版，后续整曲导出沿用当时的快照。
 
+## 标准组件选项
+
+发布可编译模板时，评审器按轨道和导唱预设生成控件。正文和注音各有字体选择器，可搜索本机字库或直接输入名称。字号、注音比例、字距、描边和原场景中的待唱色、阴影色、扫光强度可独立调整。高级选项收起常用参数之外的设置，方案可用 `focus` 指定常用项。歌词高亮可切换连续扫色或逐音换色。使用入离场预设的轨道可选入场、离场和同行变形时长。导唱符提供扫灯、逐拍灭灯、音量柱、倒数条和数字倒数。结构化歌词标记支持切换行内和行首上下方的位置。灯号还可以选择形状。导唱可调步数和每步期望秒数，有 BPM 时自动吸附到最接近的二次幂拍长。初始选值来自模板生成的场景，编辑后的值随候选、反馈和采用快照保存。模板通过自己的参数继续控制歌曲专属效果。
+
 ## 候选与差量修订
 
-用 [catalog.py](scripts/catalog.py) 查询声明字段。同一模板的预设使用 `presets`。首轮需比较不同模板时，主 manifest 加入 `"alternatives": ["quiet.json", "particles.json"]`，各 manifest 提供自己的模板、参数、`title` 与 `summary`，以及相同音频、背景和时间区间。用 `sample` 提供本曲歌词，`fonts` 按字段列出候选族名、字体全名、PostScript 名或 `sans-serif` 等通用名。发布时由 kara-templater 校验名称；具体名称只命中回退字体时，错误会列出实际字面。采用快照保存评审场景使用的字体文件和字库索引，重建时按轨道复用正文字体、注音字体和缺字回退字面。
+用 [catalog.py](scripts/catalog.py) 查询声明字段。同一模板的预设使用 `presets`。首轮需比较不同模板时，主 manifest 加入 `"alternatives": ["quiet.json", "particles.json"]`，各 manifest 提供自己的模板、参数、`title` 与 `summary`，以及相同音频、背景和时间区间。用 `sample` 提供本曲歌词，`fonts` 按字段列出候选族名、字体全名、PostScript 名或 `sans-serif` 等通用名。这些名称优先显示，其他名称也可直接预览和采用。渲染器按实际字库解析字体和缺字回退。采用快照保存评审场景使用的字体文件和字库索引，重建时按轨道复用正文字体、注音字体和缺字回退字面。
 
 ```json
 {

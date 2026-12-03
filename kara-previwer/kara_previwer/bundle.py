@@ -146,7 +146,7 @@ def prepare(session, manifest, inherited=None):
     if not proposal.get("template") or proposal["template"] == "default":
         raise ValueError("review requires an external template")
     if {
-        "config", "material_fields", "material_fields_allowed", "compiler_stamp", "portable",
+        "config", "material_fields", "material_fields_allowed", "compiler_stamp", "portable", "component_fields",
     } & proposal.keys():
         raise ValueError("preview bindings and config are generated from the selected template")
     if "compiler" not in proposal and proposal.get("parameters"):
@@ -256,6 +256,19 @@ def prepare(session, manifest, inherited=None):
                         if not target.is_dir():
                             raise
             config.update(script=f"assets/{key}/template.py", resources=list(stored))
+        local = resolve_config(session.root, config)
+        schema = compile_job(local, describe=True)
+        local["component_defaults"] = schema.get("component_defaults", {})
+        choices = {k: v for k, v in (inherited or {}).items() if k in schema["values"]}
+        choices.update(proposal.get("values", {}))
+        if choices:
+            schema.update(compile_job(local, describe=True, values=choices))
+        config["component_defaults"] = local["component_defaults"] = schema.pop("component_defaults", {})
+        proposal["component_fields"] = list(config["component_defaults"])
+        groups = proposal.setdefault("groups", {})
+        grouped = {key for keys in groups.values() for key in keys}
+        for title, keys in schema.pop("component_groups", {}).items():
+            groups.setdefault(title, []).extend(key for key in keys if key not in grouped)
         configs = session.root / "configs"
         configs.mkdir(exist_ok=True)
         content = json.dumps(config, sort_keys=True)
@@ -264,12 +277,6 @@ def prepare(session, manifest, inherited=None):
             f.write(content)
         os.replace(f.name, configs / key)
         proposal["config"] = key
-        local = resolve_config(session.root, config)
-        schema = compile_job(local, describe=True)
-        choices = {k: v for k, v in (inherited or {}).items() if k in schema["values"]}
-        choices.update(proposal.get("values", {}))
-        if choices:
-            schema.update(compile_job(local, describe=True, values=choices))
         supports_continuous = schema.pop("continuous_resources", True)
         if clip.get("continuous") and not supports_continuous:
             raise ValueError("continuous preview requires a kara-templater build with continuous Hook support")
@@ -375,6 +382,14 @@ def compile_job(config, *, worker=None, **options):
         return message["result"]
     finally:
         lock.release()
+
+
+def complete_review_values(proposal, supplied):
+    """Older API clients send only the recipe fields. Use the published component settings."""
+    values = {key: proposal["values"][key] for key in proposal.get("component_fields", ())}
+    values.update(supplied)
+    validate_values(proposal, values)
+    return values
 
 
 def validate_values(proposal, values):
