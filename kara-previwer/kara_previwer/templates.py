@@ -7,10 +7,9 @@ import math
 import runpy
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.util import find_spec
 from pathlib import Path
-
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,7 +17,12 @@ if TYPE_CHECKING:
 from namioto.params import Field
 
 from . import timing
+from .font_sizes import MIN_BODY_SIZE, is_body_size
 from .timing import TemplateSong
+
+
+def body_size_field(field, *, minimum=MIN_BODY_SIZE):
+    return replace(field, default=max(minimum, field.default), low=minimum, high=math.inf, step=1)
 
 
 def parameter_value(field: Field, value):
@@ -93,7 +97,10 @@ class Registry:
     ):
         if not id or id in self.templates:
             raise ValueError(f"duplicate or empty template {id!r}: {self.origins.get(id)} and {self.source}")
-        fields = tuple(parameters)
+        fields = tuple(
+            body_size_field(field, minimum=0) if is_body_size(field.name, field.kind) else field
+            for field in parameters
+        )
         if len({f.name for f in fields}) != len(fields) or not callable(build):
             raise ValueError(f"{id}: invalid parameters or builder")
         if not formats or set(formats) - {"hook"}:

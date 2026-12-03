@@ -21,18 +21,20 @@ from urllib.parse import parse_qs, urlsplit
 from .bundle import (
     compile_job,
     compiled,
+    complete_review_values,
     editing_clip,
     local_config,
     native_preview,
     portable_bundle,
     resource_path,
     segment_clip,
-    complete_review_values,
+    size_limits,
+    validate_selection,
+    validate_values,
 )
 from .preferences import Preferences
 from .proposals import decorate, reuse, save_package, selected
 from .store import Conflict, Session
-
 
 # Paused media elements can stop draining an open-ended range for minutes.
 MEDIA_RANGE_BYTES = 512 * 1024
@@ -187,6 +189,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(values, dict):
                 raise ValueError("invalid parameter snapshot")
             values = data["values"] = complete_review_values(proposal, values)
+            if route == "size-limits":
+                validate_values(proposal, values)
+                return self.respond(size_limits(session, proposal, values))
+            validate_selection(session, proposal, values)
             # Agent only receives values actually rendered by this revision.
             clip = editing_clip(proposal, values)
             window = preview_window(
@@ -252,6 +258,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     clip = editing_clip(design, frame["values"])
                     frame["values"] = complete_review_values(design, frame["values"])
+                    validate_selection(session, design, frame["values"])
                     if (frame["fps"], frame["start"], frame["clip"]) != (
                         clip["fps"],
                         clip["start"],

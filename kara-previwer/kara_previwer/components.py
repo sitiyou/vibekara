@@ -7,7 +7,8 @@ from urllib.parse import quote
 from kara_templater import Scene, TransitionKind
 from namioto.params import Field
 
-from .templates import parameter_value
+from .font_sizes import MIN_BODY_SIZE
+from .templates import body_size_field, parameter_value
 
 CUES = {
     "wipe": "连续扫灯",
@@ -61,6 +62,7 @@ def tracks(draws):
 
 class Controls:
     def __init__(self, edits, declared):
+        self.source_sizes = {}
         self.edits = edits
         self.declared = declared
         self.fields = []
@@ -257,26 +259,19 @@ def paint_control(controls, group, prefix, paint, key, caption):
             paint[key] = int(value, 16) << 8 | (packed & 255)
 
 
-def inspect_components(payload, edits, declared=()):
+def inspect_components(payload, edits, declared=(), *, minimum_size=MIN_BODY_SIZE):
     controls = Controls(edits, declared)
     for index, track in enumerate(tracks(payload["draws"]), 1):
         prefix = f"track.{index}."
         group = f"歌词轨 {index}"
         layout = track.get("layout", {})
         size = layout.get("size")
-        if isinstance(size, (int, float)) and "size" not in declared:
+        if isinstance(size, (int, float)) and "size" not in declared and prefix + "size" not in declared:
+            controls.source_sizes[prefix + "size"] = size
             selected = controls.value(
                 group,
-                Field(
-                    prefix + "size",
-                    "float",
-                    size,
-                    "正文字号",
-                    low=min(8.0, size),
-                    high=max(240.0, size),
-                    step=1.0,
-                    suffix=" px",
-                ),
+                body_size_field(Field(prefix + "size", "float", size, "正文字号", suffix=" px"),
+                                minimum=minimum_size),
             )
             if selected != size:
                 layout["size"] = selected
@@ -368,7 +363,8 @@ class ReviewedScene(Scene):
         super().__init__(width=scene.width, height=scene.height, fps=scene.fps)
         self.source = scene
         self.payload = deepcopy(scene.to_portable())
-        inspect_components(self.payload, edits, declared)
+        # Rendering also serves saved snapshots, whose exact selection must be replayed.
+        inspect_components(self.payload, edits, declared, minimum_size=0)
 
     def to_portable(self, *, max_bytes=None):
         payload = dict(self.payload, sourceFps=self.fps)

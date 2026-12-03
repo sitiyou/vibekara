@@ -79,3 +79,50 @@ def test_font_inputs_keep_arbitrary_names_and_scale_ruby_with_body():
     assert track["rubyFont"] == "Unlisted ruby"
     assert track["layout"]["rubyStyle"]["size"] == 54
     assert track["output"]["color"] == 0xFEDCBA80
+
+
+def test_body_size_limit_measures_all_rows_with_the_selected_font_and_region():
+    from kara_previwer.font_sizes import fits_region, maximum_body_size
+    from kara_templater import (
+        LyricSegment,
+        LyricSource,
+        LyricUnit,
+        Rect,
+        Scene,
+        Track,
+        layout_tracks,
+    )
+
+    def line(text, start):
+        return LyricSource(str(start), start, start + 1, text, (
+            LyricUnit(0, len(text), (LyricSegment(start, start + 1),)),
+        ))
+
+    def scene(size, font="sans-serif", width=1280):
+        return Scene(width=1280, height=720).add(Track(
+            source=(line("i", 1), line("i" * 24, 8)), size=size, font=font,
+            region=Rect(0, 0, width, 720),
+        )).to_portable()
+
+    def limit(font, width):
+        return maximum_body_size("track.1.size", lambda size: scene(size, font, width))
+
+    upper = limit("monospace", 1280)
+    assert 50 < upper < limit("sans-serif", 1280)
+    assert limit("monospace", 800) < upper
+    assert limit("monospace", 100) is None
+    for candidate, expected in [(upper, True), (upper + 1, False)]:
+        track = scene(candidate, "monospace")["draws"][0]["track"]
+        assert fits_region(track, layout_tracks([track])["tracks"][0]) is expected
+
+
+def test_generated_body_size_starts_at_the_floor_even_when_the_template_is_smaller():
+    import pytest
+
+    graph = {"draws": [{"track": {"layout": {"size": 40}, "output": {}}}]}
+    fields = inspect_components(graph, {})
+    size = next(field for field in fields.fields if field.name == "track.1.size")
+    assert size.default == size.low == graph["draws"][0]["track"]["layout"]["size"] == 50
+    assert fields.source_sizes == {"track.1.size": 40}
+    with pytest.raises(ValueError):
+        inspect_components(graph, {"track.1.size": 49})

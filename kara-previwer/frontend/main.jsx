@@ -142,6 +142,35 @@ function App() {
     ? JSON.stringify([geometryKey, values])
     : geometryKey;
 
+  const [measurement, setMeasurement] = useState(null);
+  const bodySizes = proposal?.size_fields ?? [];
+  // Changing the only size slider does not change its own limit.
+  const sizeSettings = { ...values, ...materialDefaults };
+  if (bodySizes.length === 1) delete sizeSettings[bodySizes[0]];
+  const sizeKey = JSON.stringify([proposal?.version, direction, sizeSettings]);
+  useEffect(() => {
+    if (!bodySizes.length) return;
+    let active = true;
+    const settings = { ...values };
+    for (const name of bodySizes) settings[name] = Math.max(50, settings[name]);
+    api("size-limits", { version: proposal.version, direction, values: settings })
+      .then((limits) => { if (active) setMeasurement({ key: sizeKey, limits }); })
+      .catch((error) => { if (active) setMeasurement({ key: sizeKey, error: error.message }); });
+    return () => { active = false; };
+  }, [sizeKey, connection]);
+
+  const limits = measurement?.key === sizeKey ? measurement.limits : null;
+  let sizeStatus = "";
+  if (bodySizes.length && !limits) {
+    sizeStatus = (measurement?.key === sizeKey && measurement.error) || "正在测量歌词字号范围";
+  } else {
+    for (const name of bodySizes) {
+      if (limits[name] == null) sizeStatus = "当前字体和歌词在 50 px 时已超出排版区域";
+      else if (values[name] < 50) sizeStatus = "请将正文字号调至 50 px 或以上";
+      else if (values[name] > limits[name]) sizeStatus = `请将正文字号调至 ${limits[name]} px 或以下`;
+    }
+  }
+
   useEffect(() => {
     return () => {
       wasmCompiler.current?.dispose();
@@ -434,6 +463,11 @@ function App() {
 
   useEffect(() => {
     if (!proposal) return;
+    if (sizeStatus) {
+      setReady(false);
+      setStatus(sizeStatus);
+      return;
+    }
     const snapshot = current.current;
     const { values: snapValues } = snapshot;
     const seq = ++latest.current;
@@ -707,7 +741,7 @@ function App() {
       clearTimeout(timer);
       latest.current++;
     };
-  }, [proposal, renderKey, connection, direction]);
+  }, [proposal, renderKey, connection, direction, sizeStatus]);
 
   useEffect(() => {
     const view = presented.current;
@@ -934,7 +968,7 @@ function App() {
     return (
       <Field
         key={f.name}
-        field={f}
+        field={bodySizes.includes(f.name) ? { ...f, low: 50, high: limits?.[f.name], step: 1, measured: true } : f}
         fonts={proposal.fonts?.[f.name]}
         systemFonts={systemFonts}
         sample={proposal.sample}

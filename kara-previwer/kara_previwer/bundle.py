@@ -10,9 +10,11 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock, Thread
 
+from .font_sizes import MIN_BODY_SIZE, is_body_size, size_names
 from .hook import unpack
 
 SONG_INPUT_FILES = ("lyrics.krc", "vocal.mid", "song.json")
@@ -146,7 +148,7 @@ def prepare(session, manifest, inherited=None):
     if not proposal.get("template") or proposal["template"] == "default":
         raise ValueError("review requires an external template")
     if {
-        "config", "material_fields", "material_fields_allowed", "compiler_stamp", "portable", "component_fields",
+        "config", "material_fields", "material_fields_allowed", "compiler_stamp", "portable", "component_fields", "size_fields",
     } & proposal.keys():
         raise ValueError("preview bindings and config are generated from the selected template")
     if "compiler" not in proposal and proposal.get("parameters"):
@@ -283,6 +285,7 @@ def prepare(session, manifest, inherited=None):
         clip["continuous"] = supports_continuous
         window = segment_clip(clip, entry)
         proposal.update(schema)
+        update_size_fields(session, proposal)
         if proposal.pop("material_fields_allowed", False):
             proposal.update(compile_job(
                 local, material_fields=True, values=proposal["values"], shared_scene="preview",
@@ -295,7 +298,7 @@ def prepare(session, manifest, inherited=None):
         window = segment_clip(clip, entry)
         proposal["hook"] = store_file(proposal["hook"], hook=True)
     for preset in proposal.get("presets", []):
-        validate_values(proposal, {**proposal.get("values", {}), **preset["values"]})
+        validate_selection(session, proposal, {**proposal.get("values", {}), **preset["values"]})
     directory = session.root / proposal["hook"]
     metadata = json.loads((directory / "textures.json").read_text())
     if "time" in metadata:
@@ -384,11 +387,49 @@ def compile_job(config, *, worker=None, **options):
         lock.release()
 
 
+@lru_cache(maxsize=128)
+def _measure_size(config, name, settings):
+    return compile_job(json.loads(config), worker="metadata", measure_size=name,
+                       values=json.loads(settings))["maximum"]
+
+
+def size_limits(session, proposal, values):
+    names = size_names(proposal.get("parameters", []))
+    if not names:
+        return {}
+    config = json.dumps(local_config(session, proposal), sort_keys=True)
+    settings = cache_values(proposal, values)
+    return {
+        name: _measure_size(config, name, json.dumps(
+            {k: v for k, v in settings.items() if k != name}, sort_keys=True,
+        ))
+        for name in names
+    }
+
+
+def validate_selection(session, proposal, values):
+    validate_values(proposal, values)
+    limits = size_limits(session, proposal, values)
+    for name, maximum in limits.items():
+        if maximum is None:
+            raise ValueError(f"{name}：当前字体和歌词在 50 px 时已超出排版区域")
+        if values[name] > maximum:
+            raise ValueError(f"{name}：当前排版最大字号为 {maximum} px")
+    return limits
+
+
+def update_size_fields(session, proposal):
+    limits = validate_selection(session, proposal, proposal["values"])
+    proposal["parameters"] = [
+        {**field, "low": MIN_BODY_SIZE, "high": limits[field["name"]], "step": 1} if field["name"] in limits else field
+        for field in proposal["parameters"]
+    ]
+
+
 def complete_review_values(proposal, supplied):
     """Older API clients send only the recipe fields. Use the published component settings."""
     values = {key: proposal["values"][key] for key in proposal.get("component_fields", ())}
     values.update(supplied)
-    validate_values(proposal, values)
     return values
 
 
@@ -403,7 +444,12 @@ def validate_values(proposal, values):
                 valid = isinstance(value, str) and re.fullmatch("[0-9a-fA-F]{6}", value)
             case "float" | "int":
                 types = (int,) if field["kind"] == "int" else (int, float)
-                valid = type(value) in types and field["low"] <= value <= field["high"]
+                valid = type(value) in types and math.isfinite(value)
+                if valid and is_body_size(name, field["kind"]):
+                    if value < MIN_BODY_SIZE:
+                        raise ValueError(f"{name}：正文字号最小为 {MIN_BODY_SIZE} px")
+                elif valid:
+                    valid = field["low"] <= value <= field["high"]
             case "bool":
                 valid = type(value) is bool
             case "choice":
@@ -465,9 +511,11 @@ def _export_window(config, clip, values, output, *, prefetch):
 
 
 def cache_values(proposal, values):
-    return {**values, **{
-        name: proposal["values"][name] for name in proposal.get("material_fields", ())
-    }}
+    materials = proposal.get("material_fields", ())
+    if not materials:
+        return values
+    sizes = size_names(proposal.get("parameters", []))
+    return {**values, **{name: proposal["values"][name] for name in materials if name not in sizes}}
 
 
 def resource_path(proposal, values):

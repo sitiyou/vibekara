@@ -7,6 +7,7 @@ import sys
 import tempfile
 import traceback
 from contextlib import redirect_stdout
+from copy import deepcopy
 from dataclasses import asdict, replace
 from functools import lru_cache
 from pathlib import Path
@@ -112,9 +113,13 @@ def shared_scene(job, recipe, song, values, timing, edits):
 def material_fields(scene, fields, values):
     from kara_templater import Color
 
+    from kara_previwer.font_sizes import is_body_size
+
     inputs = scene.material_inputs()
     names = []
     for field in fields:
+        if is_body_size(field.name, field.kind):
+            continue
         default = inputs.get(field.name)
         value = values[field.name]
         color = field.kind == "color" and isinstance(default, Color) and default == Color.hex("#" + value)
@@ -206,6 +211,12 @@ def run(job, *, prepared_song=None):
     defaults = job.get("component_defaults", {})
     edits = {key: supplied[key] for key in defaults if key in supplied and supplied[key] != defaults[key]}
     recipe_values = {key: value for key, value in supplied.items() if key not in defaults}
+    if job.get("describe"):
+        from kara_previwer.font_sizes import MIN_BODY_SIZE, is_body_size
+
+        for field in recipe.parameters:
+            if is_body_size(field.name, field.kind):
+                recipe_values.setdefault(field.name, max(MIN_BODY_SIZE, field.default))
     values = recipe.resolve(recipe_values)
     timing = timing_key(job)
     if prepared_song is not None:
@@ -216,18 +227,41 @@ def run(job, *, prepared_song=None):
         song = load_timing_directory(job["song_input"])
     else:
         song = load_song(*timing)
+    if name := job.get("measure_size"):
+        from kara_previwer.components import inspect_components
+        from kara_previwer.font_sizes import maximum_body_size
+
+        base = None if name in values else recipe.build(song, values).to_portable()
+
+        def scene_at(size):
+            if base is None:
+                trial = recipe.resolve({**values, name: size})
+                payload = recipe.build(song, trial).to_portable()
+                inspect_components(payload, edits, trial)
+            else:
+                payload = deepcopy(base)
+                inspect_components(payload, {**edits, name: size}, values)
+            return payload
+
+        return {"maximum": maximum_body_size(name, scene_at)}
     if job.get("describe"):
         import kara_templater
+
         from kara_previwer.components import inspect_components
         from kara_previwer.templates import parameter_value
 
         scene = build_scene(recipe, song, values)
         controls = inspect_components(scene.to_portable(), {}, values)
         component_defaults = {f.name: f.default for f in controls.fields}
+        component_defaults.update(controls.source_sizes)
         selected = {f.name: parameter_value(f, supplied.get(f.name, f.default)) for f in controls.fields}
+        parameters = [asdict(field) for field in (*recipe.parameters, *controls.fields)]
+        for field in parameters:
+            if is_body_size(field["name"], field["kind"]):
+                field.update(low=MIN_BODY_SIZE, default=max(MIN_BODY_SIZE, field["default"]), high=None)
         return {
             "continuous_resources": True,
-            "parameters": [asdict(field) for field in (*recipe.parameters, *controls.fields)],
+            "parameters": parameters,
             "values": {**values, **selected},
             "component_defaults": component_defaults,
             "component_groups": controls.groups,

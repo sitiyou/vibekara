@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
 import uuid
 import wave
@@ -211,6 +212,32 @@ def register(registry):
         thread.start()
         try:
             base = f"http://127.0.0.1:{server.server_port}/s/{session.root.name}/"
+
+            def post(route, **values):
+                request = urllib.request.Request(
+                    base + route,
+                    data=json.dumps({"version": 1, "values": {**proposal["values"], **values}}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(request) as response:
+                    return json.load(response)
+
+            maximum = post("size-limits")["size"]
+            size = next(f for f in proposal["parameters"] if f["name"] == "size")
+            assert (size["low"], size["high"]) == (50, maximum)
+            assert maximum > 120  # Replaces the declared recipe ceiling.
+            assert post("scene", size=maximum)["scene"]
+            spaced = {"track.1.spacing": 20}
+            narrower = post("size-limits", **spaced)["size"]
+            assert 50 <= narrower < maximum
+            with pytest.raises(urllib.error.HTTPError) as overflow:
+                post("scene", size=maximum, **spaced)
+            assert str(narrower) in json.load(overflow.value)["error"]
+            for invalid in [49, maximum + 1]:
+                with pytest.raises(urllib.error.HTTPError) as caught:
+                    post("scene", size=invalid)
+                assert caught.value.code == 400
+                assert "size" in json.load(caught.value)["error"]
 
             # Verify /wasm/wrapper.mjs and /wasm/kara_core.wasm are served with proper MIME types.
             with urllib.request.urlopen(base + "wasm/kara_core.wasm") as resp:

@@ -22,6 +22,7 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
 
   useEffect(() => {
     const slider = input.current;
+    if (!slider) return;
     function commit() {
       const next = slider.valueAsNumber;
       setDraft(null);
@@ -31,8 +32,17 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
     }
     slider.addEventListener("change", commit);
     return () => slider.removeEventListener("change", commit);
-  }, [change, onDraft, onCommit, value]);
+  }, [change, onDraft, onCommit, value, field.high]);
 
+  if (field.measured && field.high == null) return <output>{value} px</output>;
+  if (field.measured && value < field.low) {
+    return <button type="button" className="btn btn-sm" onClick={() => change(field.low)}>调至 {field.low} px</button>;
+  }
+  if (field.measured && value > field.high) {
+    return <button type="button" className="btn btn-sm" onClick={() => change(field.high)}>
+      {value} px · 调至上限 {field.high} px
+    </button>;
+  }
   const shown = draft ?? value;
   const pct =
     100 * Math.min(1, Math.max(0, (shown - field.low) / (field.high - field.low || 1)));
@@ -44,6 +54,7 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
         id={id}
         className="studio-range"
         type="range"
+        title={field.measured ? `可用字号 ${field.low}–${field.high} px` : undefined}
         min={field.low}
         max={field.high}
         step={field.step || (field.kind === "int" ? 1 : 0.01)}
@@ -60,6 +71,7 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
       <output htmlFor={id}>
         {shown}
         {field.suffix || (/^(track\.\d+\.)?size$/.test(field.name) ? " px" : "")}
+        {field.measured && `（上限 ${field.high} px）`}
         {referenceSize != null && ` · ${Math.round((shown * referenceSize) / 100)} px`}
       </output>
     </>

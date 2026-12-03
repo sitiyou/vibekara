@@ -4,7 +4,16 @@ import json
 import re
 from pathlib import Path
 
-from .bundle import compiled, prepare, segment_clip, validate_values
+from .bundle import (
+    compiled,
+    portable_bundle,
+    prepare,
+    segment_clip,
+    update_size_fields,
+    validate_selection,
+    validate_values,
+)
+from .font_sizes import size_names
 
 CATALOG = {
     "directions": "manifest paths in alternatives, same clip and clock",
@@ -19,6 +28,9 @@ CATALOG = {
 }
 
 def decorate(p):
+    p["size_fields"] = size_names(p["parameters"])
+    if "material_fields" in p:
+        p["material_fields"] = [name for name in p["material_fields"] if name not in p["size_fields"]]
     names = {f["name"] for f in p["parameters"]}
     suggestions = p.setdefault("fonts", {})
     for f in p["parameters"]:
@@ -128,6 +140,9 @@ def revise(session, base, token, patch, directory=Path(".")):
     validate_values(option, values)
     result = {k: v for k, v in option.items() if k not in {"directions", "version"}}
     result.update(patch, values=values)
+    if values != option["values"] and size_names(result["parameters"]):
+        update_size_fields(session, result)
+        result["portable"] = portable_bundle(session, result, values)
     if values != option["values"]:
         result["clip"] = media_clock(option["clip"])
     result["not_inherited"] = dropped
@@ -139,7 +154,7 @@ def revise(session, base, token, patch, directory=Path(".")):
             result["directions"].append(candidate)
     decorate(result)
     for preset in result.get("presets", []):
-        validate_values(result, {**values, **preset["values"]})
+        validate_selection(session, result, {**values, **preset["values"]})
     if "config" in option:
         clip = option["clip"]
         entry = (
