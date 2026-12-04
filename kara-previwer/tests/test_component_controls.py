@@ -136,3 +136,23 @@ Dialogue: 0,0:00:03.00,0:00:04.00,B,,0,0,0,,{\\k100}日本語
     track["layout"]["track"]["records"] = [doc.events[0].record_index]
     [empty] = size_tracks({"width": 720, "height": 720, "draws": [{"track": track}]})
     assert empty["count"] == 0
+
+
+def test_review_round_trip_keeps_authored_phase_and_only_changes_selected_outline():
+    import json
+
+    phase = {"cycle": [{"type": "slide", "offset": [0, .5], "curve": "smooth"}]}
+    output = {"effects": [{"binding": "edge", "span": {"line": "verse", "phrase": "AB", "occurrence": 2},
+                           "mode": "replace", "sungOutline": 0xFFFFFF80}]}
+    track = {"layout": {"track": {"transitions": {"entryByLine": {"verse": phase}}}}, "output": output}
+    graph = {"draws": [{"track": track}]}
+    saved = json.dumps(graph)
+    fields = inspect_components(graph, {})
+    assert json.dumps(graph) == saved
+    keys = {f.name: f.default for f in fields.fields}
+    assert keys["track.1.entryByLine.verse"] == "recipe"
+    reopened = json.loads(saved)
+    inspect_components(reopened, {"track.1.effects.1.edge.sungOutline": "FEDCAB"})
+    expected = json.loads(saved)
+    expected["draws"][0]["track"]["output"]["effects"][0]["sungOutline"] = 0xFEDCAB80
+    assert reopened == expected

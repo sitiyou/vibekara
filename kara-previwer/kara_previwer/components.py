@@ -259,6 +259,19 @@ def paint_control(controls, group, prefix, paint, key, caption):
             paint[key] = int(value, 16) << 8 | (packed & 255)
 
 
+def transition_control(controls, group, key, caption, spec, side, options):
+    current = spec.get(side, "none")
+    if isinstance(current, dict):
+        choices = {"recipe": "模板动作", **options}
+        selected = controls.choice(group, key, caption, "recipe", choices)
+        if selected != "recipe":
+            spec[side] = selected
+    elif current in options:
+        selected = controls.choice(group, key, caption, current, options)
+        if selected != current:
+            spec[side] = selected
+
+
 def inspect_components(payload, edits, declared=()):
     controls = Controls(edits, declared)
     for index, track in enumerate(tracks(payload["draws"]), 1):
@@ -305,16 +318,24 @@ def inspect_components(payload, edits, declared=()):
                     if k in ("color", "rubyColor", "outlineColor", "rubyOutlineColor")
                 }
                 output["highlight"]["type"] = selected
+        for n, effect in enumerate(output.get("effects", ()), 1):
+            if not effect.get("binding"):
+                continue
+            name = effect["binding"]
+            scope = effect["span"].get("phrase") or effect["span"].get("line") or "整轨"
+            key = f"{prefix}effects.{n}.{quote(name, safe='')}."
+            for channel, caption in (("sungFill", "已唱色"), ("sungOutline", "已唱描边")):
+                paint_control(controls, paint_group, key, effect, channel, f"{scope} · {name} {caption}")
         spec = track.get("layout", {}).get("track", {})
         transitions = spec.get("transitions")
         if isinstance(transitions, dict):
             options = {k: TRANSITIONS.get(k, k) for k in get_args(TransitionKind)}
             for side, label in (("entry", "入场"), ("exit", "离场")):
-                current = transitions.get(side, "fade")
-                if current in options:
-                    value = controls.choice(group, prefix + side, label, current, options)
-                    if value != current:
-                        transitions[side] = value
+                transition_control(controls, group, prefix + side, label, transitions, side, options)
+                overrides = transitions.get(side + "ByLine", {})
+                for line in overrides:
+                    key = f"{prefix}{side}ByLine.{quote(line, safe='')}"
+                    transition_control(controls, group, key, f"{line} {label}", overrides, line, options)
                 duration = side + "Duration"
                 if duration in transitions:
                     before = transitions[duration]
