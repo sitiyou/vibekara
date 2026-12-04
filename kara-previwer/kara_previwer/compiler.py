@@ -294,13 +294,16 @@ def run(job, *, prepared_song=None):
             )
         scene = build_scene(recipe, song, values, edits)
         prepared = None
+    output = job.get("output")
+    if not output:
+        raise ValueError("评审编译请求缺少输出路径。请检查评审服务和编译器的版本是否一致。")
     if job.get("reviewed_fonts") is not None:
-        export_with_reviewed_fonts(scene, job["reviewed_fonts"], job["output"], job["fps"])
+        export_with_reviewed_fonts(scene, job["reviewed_fonts"], output, job["fps"])
         return {"values": resolved}
     _export_scene(
         scene,
         prepared,
-        job["output"],
+        output,
         fps=job["fps"],
         start=job.get("start", 0),
         duration=job.get("duration"),

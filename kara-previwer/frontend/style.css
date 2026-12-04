@@ -1113,6 +1113,29 @@ media-volume-range {
   text-overflow: ellipsis;
 }
 
+.status-strip[data-error="true"] output {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.status-details {
+  padding: 5px 12px;
+  background: #101417;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.status-details summary {
+  cursor: pointer;
+}
+
+.status-details pre {
+  max-height: 28vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .status-dot {
   width: 6px;
   height: 6px;

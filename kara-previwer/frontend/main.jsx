@@ -94,7 +94,17 @@ function App() {
   const [libraryOpen, setLibraryOpen] = useState(false);
 
   const layout = useWorkspaceLayout();
-  const [status, setStatus] = useState("正在加载");
+  const [status, updateStatus] = useState("正在加载");
+  const [errorDetails, setErrorDetails] = useState("");
+  function setStatus(message) {
+    setErrorDetails("");
+    updateStatus(message);
+  }
+  function reportError(error) {
+    const details = (error instanceof Error ? error.message : String(error)).trim();
+    setErrorDetails(details);
+    updateStatus(details.split(/\r?\n/).at(-1) || "操作失败");
+  }
   const [history, setHistory] = useState([]);
   const [note, setNote] = useState("");
   const [frames, setFrames] = useState([]);
@@ -253,7 +263,7 @@ function App() {
       try {
         await refresh(stateVersion.current >= 0);
       } catch (error) {
-        if (alive && stateVersion.current < 0) setStatus(error.message);
+        if (alive && stateVersion.current < 0) reportError(error);
       } finally {
         pending = false;
         if (alive && !document.hidden) timer = setTimeout(poll, 1500);
@@ -561,6 +571,7 @@ function App() {
         },
         redraw: () => draw(undefined, true),
         status: setStatus,
+        reportError,
         active: () => latest.current === seq,
       });
       segments.current = { player, clip };
@@ -691,7 +702,7 @@ function App() {
           audio.current.play().catch(() => {});
         }
       } catch (e) {
-        if (seq === latest.current) setStatus(e.message);
+        if (seq === latest.current) reportError(e);
       }
     }
 
@@ -854,7 +865,7 @@ function App() {
       setNote("");
       await refresh();
     } catch (e) {
-      setStatus(e.message);
+      reportError(e);
     } finally {
       setBusy(false);
     }
@@ -863,7 +874,7 @@ function App() {
   function toggle() {
     if (!presented.current || capture || libraryOpen) return;
     if (audio.current.paused) {
-      audio.current.play().catch((e) => setStatus(e.message));
+      audio.current.play().catch(reportError);
     } else {
       audio.current.pause();
     }
@@ -994,7 +1005,7 @@ function App() {
     );
   }
 
-  const statusText = state?.accepted
+  const statusText = errorDetails ? status : state?.accepted
     ? "已采用此版本"
     : state?.working
       ? "正在修订中…"
@@ -1005,7 +1016,7 @@ function App() {
           ? `意见已保存 · ${status}`
           : status;
   const statusState =
-    updating || !ready || state?.working ? "busy" : "ready";
+    errorDetails ? "warn" : updating || !ready || state?.working ? "busy" : "ready";
 
   return (
     <div className="studio-shell">
@@ -1261,15 +1272,21 @@ function App() {
                 </media-control-bar>
               </div>
 
-              <div className="status-strip">
+              <div className="status-strip" data-error={errorDetails ? "true" : undefined}>
                 <output role="status">
                   <span className="status-dot" data-state={statusState} />
                   <span>{statusText}</span>
                 </output>
-                <span className="status-hints">
-                  Space 播放 · ←/→ 逐帧 · S 截帧
-                </span>
+                {!errorDetails && (
+                  <span className="status-hints">Space 播放 · ←/→ 逐帧 · S 截帧</span>
+                )}
               </div>
+              {errorDetails && errorDetails !== status && (
+                <details className="status-details" key={errorDetails}>
+                  <summary>完整错误</summary>
+                  <pre>{errorDetails}</pre>
+                </details>
+              )}
             </div>
           </div>
         </div>

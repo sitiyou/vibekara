@@ -17,6 +17,7 @@ export function segmentPlayer({
   present,
   redraw,
   status,
+  reportError,
   active,
   resume,
   hookCache,
@@ -197,7 +198,7 @@ export function segmentPlayer({
       for (const key of entries.keys())
         if (Math.abs(key - first) > width) entries.delete(key);
     } catch (e) {
-      if (valid() && token === serial) status(e.message);
+      if (valid() && token === serial) reportError(e);
     } finally {
       clearTimeout(timer);
     }

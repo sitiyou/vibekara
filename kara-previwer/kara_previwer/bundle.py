@@ -382,7 +382,7 @@ def compile_job(config, *, worker=None, **options):
                 break
             process.wait()
         if "error" in message:
-            raise ValueError(message["error"][-2000:])
+            raise ValueError(message["error"].strip())
         if shared_scene and not message["result"].get("miss"):
             _ready_scenes[key] = scene_key
         return message["result"]
