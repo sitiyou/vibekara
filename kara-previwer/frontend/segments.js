@@ -5,7 +5,6 @@ export function segmentPlayer({
   proposal,
   snapshot,
   currentSnapshot,
-  geometry,
   direction,
   api,
   requestPreview,
@@ -20,7 +19,6 @@ export function segmentPlayer({
   reportError,
   active,
   resume,
-  hookCache,
   keepPlaying,
   prepareWhole,
 }) {
@@ -48,29 +46,19 @@ export function segmentPlayer({
   }
 
   function requestHook(first, prefetch) {
-    const key = geometry + ":" + first;
-    const hit = hookCache.get(key);
-    if (hit) return hit;
     return requestPreview(
       () => {
-        let request = hookCache.get(key);
-        if (!request) {
-          if (wasmCompileWindow) {
-            const { start, end } = windowBounds(first);
-            request = wasmCompileWindow({ first, start, end, fps });
-          } else {
-            request = api("render", {
-              version: proposal.version,
-              direction,
-              ...snapshot,
-              frame: first,
-              prefetch,
-            });
-          }
-          hookCache.set(key, request);
-          request.catch(() => hookCache.delete(key));
+        if (wasmCompileWindow) {
+          const { start, end } = windowBounds(first);
+          return wasmCompileWindow({ first, start, end, fps });
         }
-        return request;
+        return api("render", {
+          version: proposal.version,
+          direction,
+          ...snapshot,
+          frame: first,
+          prefetch,
+        });
       },
       () => valid() && (first === wanted || (prefetch && first === wanted + width)),
       prefetch ? "lookahead" : "current",
@@ -83,7 +71,8 @@ export function segmentPlayer({
       const result = await requestHook(first, prefetch);
       if (!valid() || whole) return;
       if (!prefetch && first === wanted) prefetchNext(first);
-      const { hook, packed } = result;
+      const { hook, packed, cached } = result;
+      if (cached) return { hook, activate: await cached };
       let activate;
       try {
         const r = renderer();

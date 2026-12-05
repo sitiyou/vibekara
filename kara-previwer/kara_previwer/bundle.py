@@ -262,7 +262,7 @@ def prepare(session, manifest, inherited=None):
         local["component_defaults"] = schema.get("component_defaults", {})
         choices = {k: v for k, v in (inherited or {}).items() if k in schema["values"]}
         choices.update(proposal.get("values", {}))
-        if choices:
+        if any(k not in schema["values"] or schema["values"][k] != v for k, v in choices.items()):
             schema.update(compile_job(local, describe=True, values=choices))
         config["component_defaults"] = local["component_defaults"] = schema.pop("component_defaults", {})
         config["compiler_stamp"] = local["compiler_stamp"] = schema["compiler_stamp"]
@@ -291,7 +291,7 @@ def prepare(session, manifest, inherited=None):
         validate_values(proposal, proposal["values"])
         if proposal.pop("material_fields_allowed", False):
             proposal.update(compile_job(
-                local, material_fields=True, values=proposal["values"], shared_scene="preview",
+                local, material_fields=True, values=proposal["values"],
             ))
         proposal["portable"] = portable_bundle(session, proposal, proposal["values"])
         proposal["hook"] = compiled(
@@ -330,6 +330,7 @@ def prepare(session, manifest, inherited=None):
 _workers = {}
 _worker_locks = {None: Lock(), "preview": Lock(), "lookahead": Lock(), "native": Lock(), "metadata": Lock()}
 _ready_scenes = {}
+_portable_lock = Lock()
 
 
 @atexit.register
@@ -514,28 +515,25 @@ def portable_bundle(session, proposal, values):
     manifest_file = assets / f"{key}.portable.json"
     if manifest_file.is_file() and scene_file.is_file():
         return json.loads(manifest_file.read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory(dir=assets) as tmp:
-        staged_scene = Path(tmp) / "scene.json"
-        result = compile_job(
-            config,
-            worker="metadata",
-            values=cached_vals,
-            portable_output=str(staged_scene),
-            font_dir=str(assets),
-        )
-        try:
+    # Several windows can request the same whole-song scene. Keep the
+    # metadata job and publication together so the queue sees the cache hit.
+    with _portable_lock:
+        if manifest_file.is_file() and scene_file.is_file():
+            return json.loads(manifest_file.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(dir=assets) as tmp:
+            staged_scene = Path(tmp) / "scene.json"
+            result = compile_job(
+                config,
+                worker="metadata",
+                values=cached_vals,
+                portable_output=str(staged_scene),
+                font_dir=str(assets),
+            )
+            bundle = {"scene": f"assets/{scene_file.name}", "fonts": result["fonts"]}
+            staged_manifest = Path(tmp) / "portable.json"
+            staged_manifest.write_text(json.dumps(bundle), encoding="utf-8")
             os.replace(staged_scene, scene_file)
-        except OSError:
-            if not scene_file.is_file():
-                raise
-        bundle = {"scene": f"assets/{scene_file.name}", "fonts": result["fonts"]}
-        staged_manifest = Path(tmp) / "portable.json"
-        staged_manifest.write_text(json.dumps(bundle), encoding="utf-8")
-        try:
             os.replace(staged_manifest, manifest_file)
-        except OSError:
-            if not manifest_file.is_file():
-                raise
     return bundle
 
 

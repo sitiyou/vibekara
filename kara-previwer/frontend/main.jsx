@@ -131,7 +131,6 @@ function App() {
   const acceptedToken = useRef(null);
   const segments = useRef(null);
   const resume = useRef(false);
-  const segmentHooks = useRef(new Map());
   const renderRequests = useRef({});
   const [connection, setConnection] = useState(0);
   const [direction, setDirection] = useState(0);
@@ -489,6 +488,16 @@ function App() {
             const bundle = await fetchPortableBundle(proposal, snapValues, {
               frame: first,
             });
+            if (seq !== latest.current)
+              throw new DOMException("Preview selection changed", "AbortError");
+            const r = renderer.current;
+            if (r?.has(bundle.hook)) {
+              return {
+                hook: bundle.hook,
+                cached: r.prepare(bundle.hook, clip.background, clip.motion)
+                  .catch(() => undefined),
+              };
+            }
             const packed = await getWasmCompiler().compileWindow({
               sceneUrl: bundle.scene,
               fonts: bundle.fonts,
@@ -504,7 +513,6 @@ function App() {
         proposal: { ...proposal, clip },
         snapshot,
         currentSnapshot: () => current.current,
-        geometry: geometryKey,
         keepPlaying: !!previous && previous.clip.audio === clip.audio && changed,
         direction,
         media,
@@ -512,7 +520,6 @@ function App() {
         requestPreview,
         wasmCompileWindow,
         resume,
-        hookCache: segmentHooks.current,
         prepareWhole:
           changed && clip.continuous && !proposal.clip.segment_frames
             ? async (valid) => {
@@ -590,13 +597,16 @@ function App() {
 
     async function apply() {
       try {
-        let hook = hit;
+        const publishedHook = sameValues(geometry, { ...proposal.values, ...materialDefaults })
+          ? proposal.hook
+          : null;
+        let hook = publishedHook || hit;
         let packed = null;
         let usedWasm = false;
         const rendererInst = (renderer.current ??= createRenderer(
           canvas.current,
         ));
-        if (canUseWasm && (!hook || !rendererInst.has(hook))) {
+        if (canUseWasm && !publishedHook && (!hook || !rendererInst.has(hook))) {
           try {
             const bundle = await requestPreview(
               () => fetchPortableBundle(proposal, snapValues),
@@ -617,13 +627,6 @@ function App() {
             hook = hit;
             packed = null;
           }
-        }
-        if (
-          !hook &&
-          JSON.stringify(geometry) ===
-            JSON.stringify({ ...proposal.values, ...materialDefaults })
-        ) {
-          hook = proposal.hook;
         }
         if (!hook) {
           ({ hook } = await requestPreview(

@@ -1,13 +1,51 @@
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from kara_previwer import compiler
+from kara_previwer import bundle, compiler
 
 
 class SceneCacheTest(unittest.TestCase):
+    def test_concurrent_portable_requests_compile_the_scene_once(self):
+        compiling = Event()
+        release = Event()
+        requested = Event()
+        is_file = Path.is_file
+
+        def compile_scene(config, *, portable_output, **options):
+            compiling.set()
+            self.assertTrue(release.wait(5))
+            Path(portable_output).write_text("{}")
+            return {"fonts": []}
+
+        def check_file(path):
+            exists = is_file(path)
+            if not exists and compiling.is_set() and path.name.endswith(".portable.json"):
+                requested.set()
+            return exists
+
+        with tempfile.TemporaryDirectory() as tmp:
+            session = SimpleNamespace(root=Path(tmp))
+            proposal = {"config": "recipe"}
+            with (
+                patch.object(bundle, "local_config", return_value={}),
+                patch.object(bundle, "compile_job", side_effect=compile_scene) as compile_job,
+                patch.object(Path, "is_file", check_file),
+                ThreadPoolExecutor(max_workers=2) as requests,
+            ):
+                first = requests.submit(bundle.portable_bundle, session, proposal, {})
+                self.assertTrue(compiling.wait(5))
+                second = requests.submit(bundle.portable_bundle, session, proposal, {})
+                self.assertTrue(requested.wait(5))
+                release.set()
+                self.assertEqual(first.result(5), second.result(5))
+                compile_job.assert_called_once()
+
     def test_compiler_reuses_prepared_scene_across_windows_and_invalidates_inputs(self):
         recipe = Mock(id="external", semantic=True, formats=("hook",))
         recipe.resolve.side_effect = lambda values: values
@@ -54,6 +92,13 @@ class SceneCacheTest(unittest.TestCase):
                     self.assertEqual(
                         compiler.run(dict(job, **changed, cached_only=True)), {"miss": True}
                     )
+
+                recipe.build.return_value.prepare.side_effect = ValueError("invalid font")
+                with self.assertRaisesRegex(ValueError, "invalid font"):
+                    compiler.run(dict(job, values={"size": 110}, prepare_scene=True))
+                prepared.close.assert_not_called()
+                compiler.run(dict(job, cached_only=True))
+                self.assertEqual(prepared.export_hook.call_count, 3)
 
     def test_portable_output_writes_scene_json_and_deduplicates_fonts(self):
         from kara_templater import FontSource

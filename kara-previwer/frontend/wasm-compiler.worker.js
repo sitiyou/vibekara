@@ -3,6 +3,7 @@
 
 let corePromise = null;
 const fontCache = new Map();
+const sceneLoads = new Map();
 let activeSceneUrl = null;
 let preparedScene = null;
 
@@ -43,24 +44,33 @@ async function fetchFontBytes(url) {
   return fontCache.get(url);
 }
 
-async function ensurePrepared(core, sceneUrl, fonts) {
+function loadScene(sceneUrl, fonts) {
+  if (!sceneLoads.has(sceneUrl)) {
+    const load = Promise.all([
+      fetch(sceneUrl).then((res) => {
+        if (!res.ok) throw new Error(`场景数据加载失败 (${res.status})`);
+        return res.arrayBuffer();
+      }),
+      ...fonts.map((entry) => fetchFontBytes(entry.url)),
+    ]).finally(() => sceneLoads.delete(sceneUrl));
+    sceneLoads.set(sceneUrl, load);
+  }
+  return sceneLoads.get(sceneUrl);
+}
+
+function prepareScene(core, sceneUrl, fonts, sceneBytes, fontBytes) {
   if (activeSceneUrl === sceneUrl && preparedScene) {
     return preparedScene;
   }
-  const [sceneRes, ...fontBytes] = await Promise.all([
-    fetch(sceneUrl),
-    ...fonts.map((entry) => fetchFontBytes(entry.url)),
-  ]);
-  if (!sceneRes.ok) {
-    throw new Error(`场景数据加载失败 (${sceneRes.status})`);
-  }
-  const sceneJson = await sceneRes.json();
   const faces = [];
   try {
     for (let i = 0; i < fonts.length; i++) {
       faces.push(new core.FontFace(fontBytes[i], fonts[i].index ?? 0));
     }
-    const next = new core.PreparedScene(sceneJson, faces);
+    const payload = new Uint8Array(4 + sceneBytes.byteLength);
+    new DataView(payload.buffer).setUint32(0, sceneBytes.byteLength, true);
+    payload.set(new Uint8Array(sceneBytes), 4);
+    const next = new core.PreparedScene(payload, faces);
     if (preparedScene) {
       preparedScene.close();
     }
@@ -75,10 +85,14 @@ async function ensurePrepared(core, sceneUrl, fonts) {
 }
 
 self.onmessage = async (event) => {
-  const { id, wrapperUrl, wasmUrl, sceneUrl, fonts, start, end, fps } = event.data;
+  const { id, wrapperUrl, wasmUrl, sceneUrl, fonts = [], start, end, fps } = event.data;
   try {
     const core = await ensureCore(wrapperUrl, wasmUrl);
-    const prepared = await ensurePrepared(core, sceneUrl, fonts ?? []);
+    let prepared = preparedScene;
+    if (activeSceneUrl !== sceneUrl || !prepared) {
+      const [sceneBytes, ...fontBytes] = await loadScene(sceneUrl, fonts);
+      prepared = prepareScene(core, sceneUrl, fonts, sceneBytes, fontBytes);
+    }
     const options = { sourceFps: fps };
     if (Number.isFinite(start)) options.start = start;
     if (Number.isFinite(end)) options.end = end;

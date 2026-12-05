@@ -109,10 +109,10 @@ def shared_scene(job, recipe, song, values, timing, edits):
     if key != _scene_key:
         if job.get("cached_only"):
             return None, None
-        if _prepared is not None:
-            _prepared.close()
         built = build_scene(recipe, song, values, edits)
         prep = built.prepare()
+        if _prepared is not None:
+            _prepared.close()
         _scene_key, _scene, _prepared = key, built, prep
     return _scene, _prepared
 
@@ -279,14 +279,15 @@ def run(job, *, prepared_song=None):
             encoding="utf-8",
         )
         return {"values": resolved, "fonts": fonts}
+    if job.get("material_fields"):
+        scene = build_scene(recipe, song, values, edits)
+        return {"material_fields": material_fields(scene, recipe.parameters, values)}
     if job.get("shared_scene"):
         scene, prepared = shared_scene(job, recipe, song, values, timing, edits)
         if prepared is None:
             return {"miss": True}
         if job.get("prepare_scene"):
             return {}
-        if job.get("material_fields"):
-            return {"material_fields": material_fields(scene, recipe.parameters, values)}
     else:
         if "duration" in job:
             song = replace(
