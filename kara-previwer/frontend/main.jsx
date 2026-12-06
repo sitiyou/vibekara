@@ -84,9 +84,11 @@ function App() {
   const [state, setState] = useState(null);
   const [proposal, setProposal] = useState(null);
   const [values, setValues] = useState({});
-  const [systemFonts, setSystemFonts] = useState([]);
+  const [systemFonts, setSystemFonts] = useState({ names: [], loading: true });
   useEffect(() => {
-    api("font-families").then(setSystemFonts).catch(() => {});
+    api("font-families")
+      .then((names) => setSystemFonts({ names }))
+      .catch((error) => setSystemFonts({ names: [], error: error.message }));
   }, []);
   const [rangeDrafts, setRangeDrafts] = useState({});
   const [editTab, setEditTab] = useState("style");

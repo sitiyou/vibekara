@@ -1,10 +1,12 @@
 """HTTP responses used by idle review tabs must release their connections."""
 
 import json
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
 from threading import Thread
+from unittest.mock import Mock
 
 import pytest
 
@@ -51,6 +53,27 @@ def test_idle_poll_and_legacy_event_stream_resume(review):
     session.publish(1, {"parameters": []})
     resumed = get("events?after=0", last_id)[2]
     assert b"id: 2\n" in resumed and b"id: 1\n" not in resumed
+
+
+def test_font_families_reuse_successes_and_retry_failed_refreshes(review, monkeypatch):
+    _, get = review
+    clock = Mock(return_value=10)
+    scan = Mock(side_effect=[
+        subprocess.CompletedProcess([], 0, stdout="Zen\nAlpha\nZen\n"),
+        subprocess.TimeoutExpired("fc-list", 5),
+        subprocess.CompletedProcess([], 0, stdout="New Font\n"),
+    ])
+    monkeypatch.setattr("kara_previwer.server.monotonic", clock)
+    monkeypatch.setattr("kara_previwer.server.subprocess.run", scan)
+
+    assert json.loads(get("font-families")[2]) == ["Alpha", "Zen"]
+    assert json.loads(get("font-families")[2]) == ["Alpha", "Zen"]
+    assert scan.call_count == 1
+    clock.return_value += 60
+    status, _, body = get("font-families")
+    assert status == 503 and "fc-list" in json.loads(body)["error"]
+    assert json.loads(get("font-families")[2]) == ["New Font"]
+    assert scan.call_count == 3
 
 
 def test_open_media_range_releases_connection_and_resumes_at_next_byte(review):

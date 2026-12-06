@@ -6,8 +6,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./cult/base-select";
-import { Check, ChevronDown, Search } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
+import { FontField } from "./font-field";
 import { ColorPicker } from "./cult/color-picker";
 
 function rgb(color) {
@@ -100,79 +99,6 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
         {referenceSize != null && ` · ${Math.round((shown * referenceSize) / 100)} px`}
       </output>}
     </>
-  );
-}
-
-function FontField({ id, field, value, change, suggestions, systemFonts, sample }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const list = useRef(null);
-  const inherited = field.tooltip || "沿用模板字体";
-  function choose(name) {
-    change(name);
-    setOpen(false);
-  }
-  function specimen(name) {
-    return sample && <span className="font-specimen" style={{ fontFamily: JSON.stringify(name) }}>{sample}</span>;
-  }
-  const requested = query.trim();
-  const matches = (name) => name.toLowerCase().includes(requested.toLowerCase());
-  const preferred = new Set([value, field.default, ...suggestions].filter(Boolean));
-  const groups = open ? [
-    ["方案字体", [...preferred].filter(matches)],
-    ["本机字体", systemFonts.filter((name) => !preferred.has(name) && matches(name))],
-  ] : [];
-  const custom = requested && !groups.some(([, names]) => names.includes(requested));
-  return (
-    <Popover open={open} onOpenChange={(next) => { setOpen(next); setQuery(""); }}>
-      <PopoverTrigger asChild>
-        <button id={id} type="button" className="studio-select-trigger font-trigger" aria-label={field.caption}>
-          <span className="font-name">{value || inherited}</span>
-          {specimen(value)}
-          <ChevronDown size={14} aria-hidden="true" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="font-menu" align="end" collisionPadding={10} aria-label={field.caption}>
-        <div className="font-search">
-          <Search size={15} aria-hidden="true" />
-          <input type="search" value={query} aria-label={field.caption + "名称"} placeholder="搜索或输入字体名"
-            onChange={(event) => { setQuery(event.target.value); list.current.scrollTop = 0; }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter" && requested) {
-                event.preventDefault();
-                choose(requested);
-              } else if (event.key === "ArrowDown") {
-                event.preventDefault();
-                list.current.querySelector("button")?.focus();
-              }
-            }} />
-        </div>
-        <div className="font-results" ref={list} onKeyDown={(event) => {
-          if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
-          event.preventDefault();
-          const rows = Array.from(list.current.querySelectorAll("button"));
-          const next = rows.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1);
-          if (next < 0) list.current.previousElementSibling.querySelector("input").focus();
-          else rows[next]?.focus();
-        }}>
-          {custom && <button className="font-custom" onClick={() => choose(requested)}>使用「{requested}」</button>}
-          {!field.default && !requested &&
-            <button className="font-custom" onClick={() => choose("")}>{inherited}</button>}
-          {groups.map(([title, names]) => names.length > 0 && <section key={title}>
-            <h4>{title}</h4>
-            {names.map((name) => (
-              <button type="button" className="font-option" key={name} aria-label={name}
-                aria-pressed={name === value} onClick={() => choose(name)}>
-                <span className="font-name">{name}</span>
-                {specimen(name)}
-                {name === value && <Check size={14} aria-hidden="true" />}
-              </button>
-            ))}
-          </section>)}
-        </div>
-      </PopoverContent>
-    </Popover>
   );
 }
 

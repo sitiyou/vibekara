@@ -15,6 +15,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock, Thread
+from time import monotonic
 from typing import cast
 from urllib.parse import parse_qs, urlsplit
 
@@ -37,6 +38,7 @@ from .store import Conflict, Session
 # Paused media elements can stop draining an open-ended range for minutes.
 MEDIA_RANGE_BYTES = 512 * 1024
 MEDIA_EXTENSIONS = {".mp4", ".webm", ".ogg", ".wav", ".m4a", ".mp3"}
+FONT_CACHE_SECONDS = 60
 
 
 def validate_capture_time(clip, index, time):
@@ -131,6 +133,20 @@ class ReviewServer(ThreadingHTTPServer):
         self.executor = executor
         self.warm_lock = Lock()
         self.warmed: set[str] = set()
+        self.font_lock = Lock()
+        self.font_cache_until = 0
+        self.font_names: list[str] = []
+
+    def font_families(self):
+        with self.font_lock:
+            if monotonic() >= self.font_cache_until:
+                result = subprocess.run(
+                    ["fc-list", "--format=%{family[0]}\n"],
+                    capture_output=True, text=True, check=True, timeout=5,
+                )
+                self.font_names = sorted(set(result.stdout.splitlines()), key=str.casefold)
+                self.font_cache_until = monotonic() + FONT_CACHE_SECONDS
+            return self.font_names
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -294,11 +310,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(candidate_card(session.root, version, direction))
         if route == "font-families":
             try:
-                result = subprocess.run(["fc-list", "--format=%{family[0]}\n"], capture_output=True,
-                                        text=True, check=True, timeout=5)
-            except (OSError, subprocess.SubprocessError):
-                return self.respond([])
-            return self.respond(sorted(set(result.stdout.splitlines()), key=str.casefold))
+                return self.respond(server.font_families())
+            except (OSError, subprocess.SubprocessError) as error:
+                return self.respond({"error": str(error)}, 503)
         if route == "state":
             after = parse_qs(url.query).get("after")
             state = session.state(after=int(after[0]) if after else None)
