@@ -27,6 +27,10 @@ Hook 优先使用宿主提供的 PTS。只有帧计数时，`--fps` 必须与进
 
 用现有歌曲构建入口，或按 kara-templater 的 [快速入门与 Hook 播放指南](https://github.com/sitiyou/python-kara-templater/blob/main/docs/getting-started.md) 使用 FFmpeg 的 Vulkan/libplacebo 叠加。视频沿用原曲零点和对齐的原始素材。先生成目标帧率和画幅的画面，再叠加 Hook。只有音频时，优先用已确认的封面。用户未指定画面且无可用封面时，可用匹配画布比例的中性底色。
 
+低清动画可先试 2× Adore 超分。优先用 ONNX Runtime，NVIDIA 显卡选 CUDA，其他兼容显卡可选 WebGPU。需要更高吞吐时，可比较本机的 PyTorch GPU 后端。[超分用法](../../docs/media.md#2-adore-超分)
+
+默认 60 fps 交付可用 FFmpeg 的 `fps=60` 通过重复或丢弃帧来准备底片。需要生成中间画面时，再选用运动补偿插帧并检查切镜和停格。处理后的画面沿用歌曲的音画对齐量，验收后再叠加 Hook。[插帧用法](../../docs/media.md#插帧与交付帧率)
+
 ### 默认用 GPU 编码视频
 
 合成新画面时默认用本机可用的 H.264 硬件编码器。复用歌曲脚本时也检查 `-c:v`。libplacebo 负责画字幕，视频编码器单独选择。已有成片只需更换音轨时继续用 `-c:v copy`。
@@ -59,4 +63,4 @@ ffmpeg -n -init_hw_device vulkan=vk -filter_hw_device vk -i aligned.mp4 -i origi
 
 续作时逐项检查本次要求的产物。采用快照可以重建 Hook，成片仍需核验。只为缺失或失效的产物继续构建。用 ffprobe 核对视频实际帧率、分辨率、音画时长，抽查采用帧对应的原曲时间和结尾。把验收后的文件、规格和构建命令写入 `production.md` 的交付段。
 
-需要超分或音高可视化时，见[媒体准备](../../docs/media.md#可选的视频处理)。
+需要音高可视化时，见[音高轨](../../docs/media.md#音高轨)。

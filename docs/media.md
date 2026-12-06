@@ -122,5 +122,57 @@ pymss infer model_bs_roformer_ep_368_sdr_12.9628 --source huggingface \
 
 ## 可选的视频处理
 
-- **超分。** 低清动画需要提升画质时，在细线、小字和运动片段比较普通缩放与 2× 超分。保留原始帧率、宽高比和色彩范围。先裁回超分有效画面，再按交付规格缩放并叠字。现有本机实现见[本地偏好](preferences.md)。
-- **音高轨。** 用 vibekara 的 [`midi_visualizer.py`](../skills/vibekara-export/assets/midi_visualizer.py) `SONG.nto lyrics.hook --fps FPS --out lyrics-with-pitch.hook` 合并旋律与整曲单 pass Hook。音高轨按音符事件与歌曲 PTS 绘制。`--fps` 用于只有帧计数的宿主。按需用 `--channel` 选择工程里的旋律渠道，用 `--offset-ms` 应用与歌词相同的交付偏移。有单独的旋律 MIDI 时也可直接作为输入。确认音符到达标线的时刻，并输出独立版本。
+### 2× Adore 超分
+
+低清动画可以先截取一段包含细线、小字和运动的画面，对比普通缩放与 2× Adore。脚本要求逐行、恒定帧率的 SDR 素材，以及带 `libx264` 的 FFmpeg 和 `ffprobe`。两个后端共用 `2x_Adore_renarchi_fp16.onnx` 权重，该权重使用 CC BY-NC-SA 4.0。[Adore 权重与许可](https://github.com/renarchi/Re-SISR/releases/tag/Adore)
+
+默认用 ONNX Runtime 直接执行模型。NVIDIA 显卡优先用 CUDA，其他兼容显卡可用原生 WebGPU。需要更高吞吐时，可用支持本机显卡的 PyTorch 构建，在同一片段上比较。各方案的 Python 依赖可装在独立环境里。
+
+| 推理方案 | 命令参数 | Python 依赖 |
+| --- | --- | --- |
+| ONNX Runtime · CUDA | `--provider cuda` | `numpy`、`onnxruntime-gpu` 和版本匹配的 CUDA、cuDNN |
+| ONNX Runtime · WebGPU | `--provider webgpu` | `numpy`、`onnxruntime`、`onnxruntime-ep-webgpu` |
+| ONNX Runtime · CPU | `--provider cpu` | `numpy`、`onnxruntime` |
+| PyTorch · GPU | `--backend pytorch` | `numpy`、`onnx` 和适配显卡的 CUDA 或 ROCm 版 PyTorch |
+
+ONNX 模式省略 `--provider` 时按已安装的运行时选择，优先 CUDA，其次 WebGPU，最后是 CPU。程序会显示实际使用的后端。选定后端初始化或执行失败时会报错。有多张显卡时，可用从 0 开始的 `--gpu-index` 指定对应后端枚举到的显卡。[ONNX Runtime 安装](https://onnxruntime.ai/docs/install/) · [CUDA 依赖](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) · [原生 WebGPU 安装](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html#install) · [PyTorch 安装](https://pytorch.org/get-started/locally/)
+
+在歌曲目录把 `VIBEKARA_REPO` 设为 vibekara 的仓库路径，把 `ADORE_MODEL` 设为模型文件路径，并用上述环境的 Python 运行。[超分脚本](../scripts/upscale_video.py)
+
+```sh
+python "$VIBEKARA_REPO/scripts/upscale_video.py" source.mp4 adore-preview.mp4 \
+  --model "$ADORE_MODEL" --provider cuda --limit 90
+python "$VIBEKARA_REPO/scripts/upscale_video.py" source.mp4 adore-2x.mp4 \
+  --model "$ADORE_MODEL" --provider cuda
+```
+
+示例使用 ONNX CUDA。按所选方案替换 `--provider cuda`，预览确认后再处理整曲底片。
+
+输出为从首帧开始的纯视频 MP4。脚本按需补边推理并裁回两倍尺寸，例如 `854×480 → 1708×960`，保留 `30000/1001` 等分数帧率以及输入的像素宽高比和色彩范围。缺少有效的色彩矩阵或范围标签时，核实素材后显式传入对应的 `--matrix` 和 `--range`，例如 `--matrix bt709 --range tv`。显存不足可用 `--batch 1`。需要重选试看段时，先另存该短片，再以它作为输入。
+
+### 插帧与交付帧率
+
+普通 60 fps 交付用 `fps=60` 重复或丢弃底片帧，Hook 在交付帧上绘制。示例从底片首帧起生成纯视频，`background.mp4` 可以是源画面或超分输出。[FFmpeg 帧率滤镜](https://ffmpeg.org/ffmpeg-filters.html#fps)
+
+```sh
+ffmpeg -n -i background.mp4 -map 0:v:0 -an \
+  -vf 'setpts=PTS-STARTPTS,fps=60' -c:v libx264 -preset fast -crf 16 background-60.mp4
+```
+
+需要生成中间画面时，先用 FFmpeg 的 `minterpolate` 在低于 60 fps 的恒定帧率 SDR MP4 片段上试跑。对照检查切镜、快速运动、细线和刻意停格。示例在末尾补两帧供滤镜计算，再按源视频轨时长收尾，输出时长以 60 fps 的帧为单位。[FFmpeg 运动补偿插帧](https://ffmpeg.org/ffmpeg-filters.html#minterpolate)
+
+```sh
+duration=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration \
+  -of default=noprint_wrappers=1:nokey=1 background.mp4) &&
+ffmpeg -n -i background.mp4 -map 0:v:0 -an \
+  -vf 'setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=2,minterpolate=fps=60:mi_mode=mci:scd=fdiff' \
+  -t "$duration" -c:v libx264 -preset fast -crf 16 background-interpolated.mp4
+```
+
+### 核对画面与时间
+
+用 `ffprobe` 对照源画面和处理后的分辨率、帧率、帧数、时长及色彩标签。沿用原 MV 到原唱的对齐量，并抽查片头、同步点和片尾。按交付画幅缩放处理后的画面，再叠加 Hook 和对齐的原唱或伴奏。在 `production.md` 记录模型及推理后端或滤镜、实际命令、输出规格和核对结果。[导出成片](../skills/vibekara-export/SKILL.md#合成与续作)
+
+### 音高轨
+
+用 vibekara 的 [`midi_visualizer.py`](../skills/vibekara-export/assets/midi_visualizer.py) `SONG.nto lyrics.hook --fps FPS --out lyrics-with-pitch.hook` 合并旋律与整曲单 pass Hook。音高轨按音符事件与歌曲 PTS 绘制。`--fps` 用于只有帧计数的宿主。按需用 `--channel` 选择工程里的旋律渠道，用 `--offset-ms` 应用与歌词相同的交付偏移。有单独的旋律 MIDI 时也可直接作为输入。确认音符到达标线的时刻，并输出独立版本。
