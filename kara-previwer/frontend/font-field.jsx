@@ -3,10 +3,33 @@ import { Check, ChevronDown, Search } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
 
 const overscan = 3;
+const languageGroups = [
+  ["ja", "日文"],
+  ["zh", "中文"],
+  ["shared", "中日通用"],
+  ["other", "其他"],
+];
+const languageFilters = [["", "全部"], ...languageGroups];
+const simplifiedSample = "学而时习之，不亦说乎";
+const traditionalSample = "學而時習之，不亦說乎";
+const specimens = {
+  ja: "吾輩は猫である。",
+  "zh-CN": simplifiedSample,
+  "zh-SG": simplifiedSample,
+  "zh-Hans": simplifiedSample,
+  "zh-TW": traditionalSample,
+  "zh-HK": traditionalSample,
+  "zh-MO": traditionalSample,
+  "zh-Hant": traditionalSample,
+  zh: "山高月小，水落石出",
+  ko: "다람쥐 헌 쳇바퀴에 타고파.",
+  en: "The quick brown fox",
+};
 
 export function FontField({ id, field, value, change, suggestions, systemFonts, sample }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [language, setLanguage] = useState("");
   const [activeKey, setActiveKey] = useState(null);
   const [list, setList] = useState(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -20,27 +43,32 @@ export function FontField({ id, field, value, change, suggestions, systemFonts, 
     const search = requested.toLowerCase();
     const matches = (name) => name.toLowerCase().includes(search);
     const preferred = new Set([value, field.default, ...suggestions].filter(Boolean));
-    const names = systemFonts.names;
-    const groups = [
-      ["方案字体", [...preferred].filter(matches)],
-      ["本机字体", names.filter((name) => !preferred.has(name) && matches(name))],
-    ];
+    const groups = language
+      ? [["", (systemFonts.groups[language] ?? []).filter(matches)]]
+      : [
+          ["方案字体", [...preferred].filter(matches)],
+          ...languageGroups.map(([key, title]) => [
+            title + "字体",
+            (systemFonts.groups[key] ?? []).filter((name) => !preferred.has(name) && matches(name)),
+          ]),
+        ];
     const rows = [];
     let position = 0;
-    if (requested && !preferred.has(requested) && !names.includes(requested)) {
+    const installed = Object.values(systemFonts.groups).some((names) => names.includes(requested));
+    if (requested && !preferred.has(requested) && !installed) {
       rows.push({ key: "custom", name: requested, caption: `使用「${requested}」`, position: ++position });
     } else if (!requested && !field.default) {
       rows.push({ key: "inherit", name: "", caption: inherited, position: ++position });
     }
     for (const [title, names] of groups) {
       if (!names.length) continue;
-      rows.push({ key: title, title });
+      if (title) rows.push({ key: title, title });
       for (const name of names) {
         rows.push({ key: "font:" + name, name, position: ++position });
       }
     }
     return rows;
-  }, [open, requested, value, field.default, suggestions, systemFonts.names, inherited]);
+  }, [open, requested, language, value, field.default, suggestions, systemFonts.groups, inherited]);
 
   useLayoutEffect(() => {
     if (!list) return;
@@ -103,7 +131,13 @@ export function FontField({ id, field, value, change, suggestions, systemFonts, 
   }
 
   function specimen(name) {
-    return sample && <span className="font-specimen" style={{ fontFamily: JSON.stringify(name) }}>{sample}</span>;
+    const fontLocale = systemFonts.locales[name?.toLowerCase()];
+    const locale = typeof fontLocale === "string" ? fontLocale : "en";
+    return (
+      <span className="font-specimen" lang={locale} style={{ fontFamily: JSON.stringify(name) }}>
+        {sample || specimens[locale]}
+      </span>
+    );
   }
 
   return (
@@ -123,6 +157,12 @@ export function FontField({ id, field, value, change, suggestions, systemFonts, 
             aria-activedescendant={active < 0 ? undefined : listId + "-" + active}
             value={query} aria-label={field.caption + "名称"} placeholder="搜索或输入字体名"
             onChange={(event) => updateQuery(event.target.value)} onKeyDown={handleKey} />
+        </div>
+        <div className="font-language-filters" role="group" aria-label="字体语言">
+          {languageFilters.map(([key, caption]) =>
+            <button type="button" key={key} aria-pressed={language === key}
+              onClick={() => { setLanguage(key); updateQuery(query); }}>{caption}</button>
+          )}
         </div>
         <div id={listId} role="listbox" aria-label={field.caption} tabIndex={-1}
           className="font-results" ref={setList} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>

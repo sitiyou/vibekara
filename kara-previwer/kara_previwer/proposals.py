@@ -20,7 +20,7 @@ CATALOG = {
     "groups": "mapping from display title to parameter names",
     "percent_of": "mapping from integer percentage fields to integer size fields",
     "fonts": "mapping from parameter name to ordered font family names",
-    "sample": "actual lyric excerpt used to preview fonts",
+    "sample": "optional custom text used to preview fonts",
     "favorite": "saved template ID from preferences.py; supply target clip and compiler.project",
     "parameters": ["choice", "color", "bool", "int", "float", "text"],
 }
@@ -65,18 +65,7 @@ def verify_direction(session, reference, option):
 
 
 def directions(session, manifest, inherited):
-    primary = prepare(session, manifest, inherited)
-    if "config" in primary and not primary.get("sample"):
-        from .bundle import local_config, lyrics_path
-
-        config = local_config(session, primary)
-        if "project" not in config:
-            krc = lyrics_path(config).read_text(encoding="utf-8")
-            primary["sample"] = next(
-                (re.sub(r"\[[^]]*\]", "", line) for line in krc.splitlines() if line.strip()),
-                "",
-            )
-    decorate(primary)
+    primary = decorate(prepare(session, manifest, inherited))
     alternatives = primary.pop("alternatives", [])
     primary["directions"] = []
     for path in alternatives:

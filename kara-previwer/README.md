@@ -105,7 +105,7 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 ## 候选与差量修订
 
-用 [catalog.py](scripts/catalog.py) 查询声明字段。同一模板的预设使用 `presets`。首轮需比较不同模板时，主 manifest 加入 `"alternatives": ["quiet.json", "particles.json"]`，各 manifest 提供自己的模板、参数、`title` 与 `summary`，以及相同音频、背景和时间区间。用 `sample` 提供本曲歌词，`fonts` 按字段列出候选族名、字体全名、PostScript 名或 `sans-serif` 等通用名。这些名称优先显示，其他名称也可直接预览和采用。渲染器按实际字库解析字体和缺字回退。采用快照保存评审场景使用的字体文件和字库索引，重建时按轨道复用正文字体、注音字体和缺字回退字面。
+用 [catalog.py](scripts/catalog.py) 查询声明字段。同一模板的预设使用 `presets`。首轮需比较不同模板时，主 manifest 加入 `"alternatives": ["quiet.json", "particles.json"]`，各 manifest 提供自己的模板、参数、`title` 与 `summary`，以及相同音频、背景和时间区间。本机字体按日文、中文、中日通用和其他字体分组。字体样张默认使用对应语言的短句，区分简体和繁体，可用 `sample` 指定要看的文字。`fonts` 按字段列出候选族名、字体全名、PostScript 名或 `sans-serif` 等通用名。这些名称优先显示，其他名称也可直接预览和采用。渲染器按实际字库解析字体和缺字回退。采用快照保存评审场景使用的字体文件和字库索引，重建时按轨道复用正文字体、注音字体和缺字回退字面。
 
 ```json
 {

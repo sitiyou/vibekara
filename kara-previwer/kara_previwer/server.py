@@ -10,6 +10,7 @@ import re
 import struct
 import subprocess
 import tempfile
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +40,69 @@ from .store import Conflict, Session
 MEDIA_RANGE_BYTES = 512 * 1024
 MEDIA_EXTENSIONS = {".mp4", ".webm", ".ogg", ".wav", ".m4a", ".mp3"}
 FONT_CACHE_SECONDS = 60
+FONT_FAMILY_FORMAT = "%{family[0]}\t%{family}\t%{fullname}\t%{postscriptname}\t%{familylang}\t%{lang}\n"
+FONT_REGIONS = {
+    "JP": "ja", "CN": "zh-CN", "SC": "zh-CN", "TC": "zh-TW", "HK": "zh-HK", "TW": "zh-TW",
+    "KR": "ko",
+}
+CHINESE_LOCALES = ("zh-CN", "zh-SG", "zh-Hans", "zh-TW", "zh-HK", "zh-MO", "zh-Hant")
+
+
+def group_font_families(listing):
+    """Group each installed family once, preferring the font's regional design."""
+    cjk = {"ja", "zh", "ko"}
+    families = defaultdict(lambda: (set(), set(), set()))
+    for row in listing.splitlines():
+        name, aliases, full_names, postscript, localized, supported = row.split("\t")
+        if name:
+            spellings, names, coverage = families[name]
+            for font_names in (aliases, full_names, postscript):
+                spellings.update(alias for alias in font_names.split(",") if alias)
+            names.update(localized.lower().split(","))
+            coverage.update(supported.lower().split("|"))
+
+    groups = {key: [] for key in ("ja", "zh", "shared", "other")}
+    locales = {}
+    for name in sorted(families, key=str.casefold):
+        spellings, localized, supported = families[name]
+        # Locale-specific families can share the full character set of a collection.
+        suffix = name.rsplit(" ", 1)[-1]
+        region = FONT_REGIONS.get(suffix)
+        if name.startswith("Sarasa "):
+            region = {"J": "ja", "CL": "zh-TW", "HC": "zh-HK", "K": "ko"}.get(suffix, region)
+        named = {lang.partition("-")[0] for lang in localized} & cjk
+        covered = {lang.partition("-")[0] for lang in supported} & cjk
+        region_language = region.partition("-")[0] if region else None
+        if region_language in covered:
+            languages = {region_language}
+            locale = region
+        elif len(named) == 1:
+            languages = named
+            locale = None
+        else:
+            languages = covered
+            locale = None
+
+        if {"ja", "zh"} <= languages:
+            group, locale = "shared", "zh"
+        elif "ja" in languages:
+            group, locale = "ja", "ja"
+        elif "zh" in languages:
+            group = "zh"
+            if locale is None:
+                locale = next(
+                    (tag for evidence in (localized, supported) for tag in CHINESE_LOCALES
+                     if tag.lower() in evidence),
+                    "zh-CN",
+                )
+        else:
+            group = "other"
+            locale = "ko" if "ko" in languages else "en"
+        groups[group].append(name)
+        for alias in spellings:
+            locales.setdefault(alias.lower(), locale)
+        locales[name.lower()] = locale
+    return {"groups": groups, "locales": locales}
 
 
 def validate_capture_time(clip, index, time):
@@ -135,18 +199,18 @@ class ReviewServer(ThreadingHTTPServer):
         self.warmed: set[str] = set()
         self.font_lock = Lock()
         self.font_cache_until = 0
-        self.font_names: list[str] = []
+        self.font_catalog = {"groups": {}, "locales": {}}
 
     def font_families(self):
         with self.font_lock:
             if monotonic() >= self.font_cache_until:
                 result = subprocess.run(
-                    ["fc-list", "--format=%{family[0]}\n"],
+                    ["fc-list", f"--format={FONT_FAMILY_FORMAT}"],
                     capture_output=True, text=True, check=True, timeout=5,
                 )
-                self.font_names = sorted(set(result.stdout.splitlines()), key=str.casefold)
+                self.font_catalog = group_font_families(result.stdout)
                 self.font_cache_until = monotonic() + FONT_CACHE_SECONDS
-            return self.font_names
+            return self.font_catalog
 
 
 class Handler(BaseHTTPRequestHandler):

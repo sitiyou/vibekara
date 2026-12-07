@@ -444,12 +444,6 @@ def resolve_config(root, config):
     return {**config, **{name: str(root / config[name]) for name in paths}}
 
 
-def lyrics_path(config) -> Path:
-    if "song_input" in config:
-        return Path(config["song_input"]) / "lyrics.krc"
-    return Path(config["krc"])
-
-
 def _prepare_preview_scene(config, job):
     try:
         compile_job(config, shared_scene="preview", prepare_scene=True, **job)

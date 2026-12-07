@@ -200,6 +200,13 @@ def register(registry):
         encoding="utf-8",
     )
     proposal = prepare(session, manifest)
+    assert "sample" not in proposal
+    custom = manifest.with_name("custom-sample.json")
+    custom.write_text(
+        json.dumps({**json.loads(manifest.read_text()), "sample": "指定の見本"}),
+        encoding="utf-8",
+    )
+    assert prepare(session, custom)["sample"] == "指定の見本"
     assert "portable" in proposal
     assert proposal["portable"]["fonts"]
     session.publish(0, proposal)
