@@ -1,0 +1,173 @@
+import copy
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from scripts import bili_edit_parts as edit
+
+
+def archive(parts, description="original"):
+    return {
+        "archive": {
+            "aid": 1,
+            "title": "Song",
+            "state": 0,
+            "desc": description,
+            "creation_statement": {"id": 1},
+            "cover": "cover.jpg",
+        },
+        "videos": [
+            {"cid": cid, "filename": f"file-{cid}", "title": title, "desc": ""}
+            for cid, title in parts
+        ],
+    }
+
+
+class UploadCooldownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_waits_only_for_time_remaining_since_saved_receipt(self):
+        receipt = Path(self.enterContext(tempfile.TemporaryDirectory())) / "state.json"
+        receipt.touch()
+        os.utime(receipt, (1_000, 1_000))
+        sleep = self.enterContext(
+            patch.object(edit.asyncio, "sleep", new_callable=AsyncMock)
+        )
+        now = self.enterContext(patch.object(edit.time, "time", return_value=1_010))
+        await edit.wait_upload_cooldown(receipt)
+        sleep.assert_awaited_once_with(20)
+        now.return_value = 1_030
+        await edit.wait_upload_cooldown(receipt)
+        self.assertEqual(sleep.await_count, 1)
+
+
+class EditPartsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.manifest = root / "parts.json"
+        self.state = root / "uploads.json"
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "bvid": "BV123456789A",
+                    "expected_cids": [11, 12, 13],
+                    "replace": [
+                        {"cid": 11, "file": "on.mp4"},
+                        {"cid": 12, "file": "off.mp4"},
+                    ],
+                    "insert_after": [
+                        {"after_cid": 12, "title": "pitch", "file": "pitch.mp4"}
+                    ],
+                    "description_file": "desc.txt",
+                }
+            )
+        )
+        for file in ("on.mp4", "off.mp4", "pitch.mp4"):
+            (root / file).write_bytes(file.encode())
+        (root / "desc.txt").write_text("updated\n")
+        self.before = archive([(11, "on"), (12, "off"), (13, "remix")])
+        self.after = archive(
+            [(21, "on"), (22, "off"), (23, "pitch"), (13, "remix")], "updated"
+        )
+        self.enterContext(
+            patch.object(
+                edit.config,
+                "require_credential",
+                return_value=SimpleNamespace(bili_jct="test"),
+            )
+        )
+        self.enterContext(patch.object(edit.config, "state_home", return_value=root))
+        self.enterContext(patch.object(edit.guard, "check"))
+        self.enterContext(patch.object(edit.guard, "record"))
+        self.read = self.enterContext(
+            patch.object(edit, "_archive_view", new_callable=AsyncMock)
+        )
+        self.preflight = self.enterContext(
+            patch.object(edit, "_preflight", new_callable=AsyncMock)
+        )
+        self.cooldown = self.enterContext(
+            patch.object(edit, "wait_upload_cooldown", new_callable=AsyncMock)
+        )
+        self.upload = self.enterContext(
+            patch.object(edit, "_upload_file", new_callable=AsyncMock)
+        )
+        self.upload.side_effect = [
+            {"cid": cid, "filename": f"file-{cid}"} for cid in (21, 22, 23)
+        ]
+        self.write = Mock()
+        self.post = self.enterContext(patch.object(edit, "Api"))
+        parameters = self.post.return_value.update_params.return_value
+        parameters.update_data.side_effect = lambda **data: self.request(data)
+
+    def request(self, data):
+        self.write(**data)
+        return SimpleNamespace(
+            update_headers=lambda **_: SimpleNamespace(result=AsyncMock()())
+        )
+
+    async def test_preview_shows_final_order_without_writes(self):
+        self.read.return_value = self.before
+        result = await edit.edit_parts(self.manifest, False, self.state, None)
+        self.assertEqual(
+            [(p["action"], p["title"]) for p in result["parts"]],
+            [
+                ("replace", "on"),
+                ("replace", "off"),
+                ("insert", "pitch"),
+                ("keep", "remix"),
+            ],
+        )
+        self.assertEqual(result["description"], {"from": "original", "to": "updated"})
+        self.upload.assert_not_awaited()
+        self.cooldown.assert_not_awaited()
+        self.post.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    async def test_submits_once_and_rechecks_a_retried_invocation(self):
+        self.read.side_effect = [
+            self.before,
+            self.before,
+            self.after,
+            self.after,
+            self.after,
+        ]
+        result = await edit.edit_parts(self.manifest, True, self.state, None)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(self.upload.await_count, 3)
+        self.assertEqual(self.cooldown.await_count, 2)
+        self.cooldown.assert_awaited_with(self.state)
+        self.write.assert_called_once()
+        payload = self.write.call_args.kwargs
+        self.assertEqual(payload["videos"], self.after["videos"])
+        self.assertEqual(payload["creation_statement"], {"id": 1})
+        self.assertEqual(payload["cover"], "cover.jpg")
+        self.assertEqual(payload["desc"], "updated")
+        repeated = await edit.edit_parts(self.manifest, True, self.state, None)
+        self.assertEqual(result, repeated)
+        self.write.assert_called_once()
+        self.assertEqual(self.upload.await_count, 3)
+        self.assertEqual(self.cooldown.await_count, 2)
+
+    async def test_concurrent_edit_blocks_submit_and_preserves_completed_uploads(self):
+        changed = copy.deepcopy(self.before)
+        changed["archive"]["title"] = "Other title"
+        self.read.side_effect = [self.before, changed, changed, changed, self.after]
+        with self.assertRaises(edit.BiliError):
+            await edit.edit_parts(self.manifest, True, self.state, None)
+        self.post.assert_not_called()
+        self.assertEqual(self.upload.await_count, 3)
+        await edit.edit_parts(self.manifest, True, self.state, None)
+        self.assertEqual(self.write.call_args.kwargs["title"], "Other title")
+        self.assertEqual(self.upload.await_count, 3)
+
+    async def test_second_invocation_for_same_archive_cannot_start(self):
+        lock = self.manifest.parent / "edit-parts-BV123456789A.lock"
+        with (
+            edit.FileLock(lock),
+            self.assertRaisesRegex(edit.BiliError, "已有分 P 改稿在执行"),
+        ):
+            await edit.edit_parts(self.manifest, True, self.state, None)
+        self.read.assert_not_awaited()
+        self.upload.assert_not_awaited()
