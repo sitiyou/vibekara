@@ -31,6 +31,25 @@ Hook 优先使用宿主提供的 PTS。只有帧计数时，`--fps` 必须与进
 
 默认 60 fps 交付可用 FFmpeg 的 `fps=60` 通过重复或丢弃帧来准备底片。需要生成中间画面时，再选用运动补偿插帧并检查切镜和停格。处理后的画面沿用歌曲的音画对齐量，验收后再叠加 Hook。[插帧用法](../../docs/media.md#插帧与交付帧率)
 
+### 用 FFmpeg 生成指定时间的样张
+
+已有带字幕的成片时，直接从成片截帧。用原始画面和 Hook 出样张时，FFmpeg 的 `-ss` 负责定位画面，`setpts` 只改视频帧的时间戳。FFmpeg 的 libplacebo 滤镜不会把帧时间戳传给 Hook 的同名 `PTS` 参数。挂整曲 Hook 从中途开始渲染，字幕会从歌曲开头按帧计时。
+
+用当前模板或采用快照构建 `scene`，把目标帧的原曲时间作为窗口起点，帧率设为进入滤镜的实际恒定帧率。以下示例从已对齐的 60 fps 画面抽取 12 秒的帧。
+
+```python
+from pathlib import Path
+
+t, fps = 12.0, 60
+with scene.prepare() as prepared:
+    Path("sample.hook").write_bytes(prepared.export_hook(start=t, end=t + 1 / fps, fps=fps))
+```
+
+```sh
+ffmpeg -n -init_hw_device vulkan=vk -filter_hw_device vk -ss 12 -i aligned.mp4 \
+  -vf 'libplacebo=custom_shader_path=sample.hook:format=rgb24' -frames:v 1 sample.png
+```
+
 ### 默认用 GPU 编码视频
 
 合成新画面时默认用本机可用的 H.264 硬件编码器。复用歌曲脚本时也检查 `-c:v`。libplacebo 负责画字幕，视频编码器单独选择。已有成片只需更换音轨时继续用 `-c:v copy`。
