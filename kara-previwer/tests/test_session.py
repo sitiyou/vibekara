@@ -107,7 +107,11 @@ class ReviewTest(unittest.TestCase):
         spec = {"template": "verse", "hook": "scene.hook", "clip": clip}
         manifest.write_text(json.dumps(spec))
         p = prepare(self.session, manifest)
+        for name in ("audio", "background"):
+            self.assertTrue(p["clip"][name].startswith("media/"))
+            self.assertEqual(self.session.media_path(p["clip"][name]), self.root / clip[name])
         result = self.session.root / p["hook"]
+        self.assertEqual(list((self.session.root / "assets").iterdir()), [result])
         for path in parts.iterdir():
             self.assertEqual(path.read_bytes(), (result / path.name).read_bytes())
         spec["clip"]["start"] = 0

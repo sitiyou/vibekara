@@ -1,4 +1,4 @@
-"""Publish immutable assets. All paths here are supplied by the local Agent CLI."""
+"""Prepare review assets and media references from the local Agent CLI."""
 
 import atexit
 import hashlib
@@ -203,10 +203,13 @@ def prepare(session, manifest, inherited=None):
     for key in ("audio", "background", "fallback"):
         if key == "fallback" and key not in clip:
             continue
-        clip[key] = store_file(clip[key])
-        check_media(session.root / clip[key], key, clip)
+        source = (manifest.parent / clip[key]).resolve(strict=True)
+        if not source.is_file():
+            raise ValueError(f"{key} requires a media file: {source}")
+        check_media(source, key, clip)
         if key == "audio" and clip.get("motion"):
-            check_media(session.root / clip[key], "fallback", clip)
+            check_media(source, "fallback", clip)
+        clip[key] = session.register_media(source)
     if "compiler" in proposal:
         config = proposal.pop("compiler")
         config["template"] = proposal["template"]
@@ -580,7 +583,7 @@ def native_preview(session, proposal, hook, values, *, thumbnail=False):
                     "-ss",
                     str(clip.get("media_offset", 0)),
                     "-i",
-                    str(session.root / clip["audio"]),
+                    str(session.media_path(clip["audio"])),
                 ]
                 frames = f"fps={fps},format=gbrp"
             else:
@@ -588,7 +591,7 @@ def native_preview(session, proposal, hook, values, *, thumbnail=False):
                     "-framerate",
                     str(fps),
                     "-i",
-                    str(session.root / clip["background"]),
+                    str(session.media_path(clip["background"])),
                 ]
                 frames = "format=gbrp,loop=-1:1:0"
             scale = ",scale=384:-2" if thumbnail else ""

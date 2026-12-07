@@ -114,13 +114,19 @@ def test_font_families_reuse_successes_and_retry_failed_refreshes(review, monkey
     assert scan.call_count == 3
 
 
-def test_open_media_range_releases_connection_and_resumes_at_next_byte(review):
+@pytest.mark.parametrize("registered", [False, True])
+def test_open_media_range_releases_connection_and_resumes_at_next_byte(review, registered):
     session, get = review
-    assets = session.root / "assets"
-    assets.mkdir()
-    media = "assets/" + "a" * 64 + ".mp4"
     content = bytes(range(251)) * (MEDIA_RANGE_BYTES // 251 + 10)
-    (session.root / media).write_bytes(content)
+    if registered:
+        source = session.root.parent / "project clip.MP4"
+        source.write_bytes(content)
+        media = session.register_media(source)
+    else:
+        assets = session.root / "assets"
+        assets.mkdir()
+        media = "assets/" + "a" * 64 + ".mp4"
+        (session.root / media).write_bytes(content)
     status, headers, first = get(media, {"Range": "bytes=0-"})
     assert status == 206
     assert len(first) == int(headers["Content-Length"]) == MEDIA_RANGE_BYTES
@@ -133,3 +139,9 @@ def test_open_media_range_releases_connection_and_resumes_at_next_byte(review):
     assert get(media, {"Range": "bytes=2-7"})[2] == content[2:8]
     assert get(media, {"Range": f"bytes={len(content)}-"})[0] == 416
     assert get(media)[2] == content
+    if registered:
+        assert headers["Content-Type"] == "video/mp4"
+        source.rename(source.with_name("moved.mp4"))
+        status, _, body = get(media)
+        assert status == 404
+        assert json.loads(body)["error"] == "file not found"

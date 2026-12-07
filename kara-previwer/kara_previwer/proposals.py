@@ -1,5 +1,6 @@
 """Declarative review directions and revisions based on a submitted snapshot."""
 
+import filecmp
 import json
 import re
 from pathlib import Path
@@ -59,8 +60,25 @@ def media_clock(clip):
     return {k: v for k, v in clip.items() if k != "fallback"}
 
 
+def same_reviewed_clip(session, reference, option):
+    first = media_clock(reference["clip"])
+    second = media_clock(option["clip"])
+    for key in ("audio", "background"):
+        source = first.pop(key, None)
+        candidate = second.pop(key, None)
+        if source != candidate and (
+            source is None
+            or candidate is None
+            or not filecmp.cmp(
+                session.media_path(source), session.media_path(candidate), shallow=False,
+            )
+        ):
+            return False
+    return first == second
+
+
 def verify_direction(session, reference, option):
-    if media_clock(option["clip"]) != media_clock(reference["clip"]):
+    if not same_reviewed_clip(session, reference, option):
         raise ValueError("directions must share the reviewed clip")
 
 
@@ -111,7 +129,7 @@ def revise(session, base, token, patch, directory=Path(".")):
     alternatives = patch.pop("alternatives", [])
     if "manifest" in patch:
         new = directions(session, directory / patch.pop("manifest"), {})
-        if media_clock(new["clip"]) != media_clock(option["clip"]):
+        if not same_reviewed_clip(session, option, new):
             raise ValueError("replacement template must share the reviewed clip")
         option = new
     values = dict(option["values"])
@@ -189,7 +207,7 @@ def reuse(session, option, package, base):
     clip = media_clock(option["clip"])
     for key in ("background", "audio", "fallback"):
         if key in clip:
-            clip[key] = str(session.root / clip[key])
+            clip[key] = str(session.media_path(clip[key]))
     manifest = {
         "template": meta["template"],
         "clip": clip,

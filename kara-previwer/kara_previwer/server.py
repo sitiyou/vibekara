@@ -1,4 +1,4 @@
-"""Loopback-only review API, replayable event stream and immutable assets."""
+"""Loopback-only review API, replayable events, media and assets."""
 
 import base64
 import binascii
@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import mimetypes
+import os
 import re
 import struct
 import subprocess
@@ -34,7 +35,7 @@ from .bundle import (
 )
 from .preferences import Preferences
 from .proposals import decorate, reuse, save_package, selected
-from .store import Conflict, Session
+from .store import MEDIA_ROUTE, Conflict, Session
 
 # Paused media elements can stop draining an open-ended range for minutes.
 MEDIA_RANGE_BYTES = 512 * 1024
@@ -442,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
                 if name.endswith(".wasm")
                 else "text/javascript; charset=utf-8"
             )
+        elif MEDIA_ROUTE.fullmatch(route):
+            path = session.media_path(route)
         elif re.fullmatch(
             r"assets/[a-f0-9]{64}(?:\.(?:png|jpeg|jpg|webp|ogg|wav|m4a|mp3|mp4|webm|font|wasm|mjs|scene\.json)|/(?:scene.frag|textures.json|KARA(?:MASK|DATA).bin))",
             route,
@@ -457,7 +460,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise FileNotFoundError
         with path.open("rb") as f:
-            length = path.stat().st_size
+            length = os.fstat(f.fileno()).st_size
             header = self.headers.get("Range")
             start, end = 0, length - 1
             if header:
@@ -468,7 +471,7 @@ class Handler(BaseHTTPRequestHandler):
                     start = int(match[1])
                     if match[2]:
                         end = min(end, int(match[2]))
-                    elif path.suffix in MEDIA_EXTENSIONS:
+                    elif path.suffix.lower() in MEDIA_EXTENSIONS:
                         end = min(end, start + MEDIA_RANGE_BYTES - 1)
                 else:
                     start = max(0, length - int(match[2]))

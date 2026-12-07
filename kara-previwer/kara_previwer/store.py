@@ -1,10 +1,17 @@
-"""Transactional revisions, feedback and acceptance for one review session."""
+"""Revisions, media references, feedback and acceptance for one review session."""
 
+import hashlib
 import json
+import os
+import re
 import sqlite3
+import tempfile
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+
+
+MEDIA_ROUTE = re.compile(r"media/[a-f0-9]{64}\.[a-z0-9]+")
 
 
 class Conflict(ValueError):
@@ -29,6 +36,26 @@ class Session:
             """)
             db.execute("INSERT INTO session VALUES(?,0,NULL)", (title,))
         return session
+
+    def register_media(self, source):
+        key = hashlib.sha256(os.fsencode(source)).hexdigest()
+        route = f"media/{key}{source.suffix.lower()}"
+        record = self.root / f"{route}.json"
+        record.parent.mkdir(exist_ok=True)
+        if not record.is_file():
+            with tempfile.TemporaryDirectory(dir=record.parent) as tmp:
+                staging = Path(tmp) / "source.json"
+                staging.write_text(json.dumps(str(source)), encoding="utf-8")
+                staging.replace(record)
+        return route
+
+    def media_path(self, route):
+        if not route.startswith("media/"):
+            return self.root / route
+        if not MEDIA_ROUTE.fullmatch(route):
+            raise FileNotFoundError(route)
+        record = self.root / f"{route}.json"
+        return Path(json.loads(record.read_text(encoding="utf-8")))
 
     @contextmanager
     def transaction(self, create=False, *, write=True):

@@ -55,6 +55,7 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 ## 方案文件
 
 媒体文件以片段开头为本地零点。`clip.start` 是该点在原曲中的秒数，`clip.duration` 与提供的媒体时长一致。相对路径以方案 JSON 所在目录为基准。`clip.fps` 为 1–240 的整数。
+评审会话只登记 `clip.audio`、`clip.background` 和 `clip.fallback` 的源文件路径，播放和原生渲染直接读取这些文件。需要回看评审时，请保留原路径和文件内容。移走源文件后，对应媒体无法加载。
 只评审片段时，可以使用 kara-templater 为相同时间窗口导出的单 MAIN pass Hook，并保留其 PTS 参数。
 
 评审页默认使用 `kara-templater` 2.0 的连续时间 Hook，按歌曲时间渲染。播放视频时，支持视频帧回调的浏览器以最近提交给合成器的视频帧时间为参考，按媒体时钟推进两帧之间的动画。暂停跳转使用选定的时间。连续预览截帧时，批注和历史对照使用画面实际呈现的歌曲时间。批注同时保存所属帧号，供定位对应资源窗口。`clip.fps` 决定逐帧步长和原生视频回退的帧率。
