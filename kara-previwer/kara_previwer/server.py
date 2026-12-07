@@ -523,10 +523,15 @@ def serve(root, port):
         from .notify import watch
 
         stop = Event()
-        notifications = Thread(target=watch, args=(root, stop), daemon=True)
-        notifications.start()
+        notifications = [
+            Thread(target=watch, args=(root, stop, backend), daemon=True)
+            for backend in ("codex", "agy")
+        ]
+        for thread in notifications:
+            thread.start()
         try:
             server.serve_forever()
         finally:
             stop.set()
-            notifications.join(timeout=21)
+            for thread in notifications:
+                thread.join(timeout=21)

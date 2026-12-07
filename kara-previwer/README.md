@@ -17,13 +17,12 @@
 ## For AI agents
 
 使用[评审 skill](../skills/kara-previwer/SKILL.md)制作候选和处理反馈。
-从仓库根目录用共享环境执行下列脚本。使用自定义目录时，为服务和会话
+用共享环境执行下列脚本。示例路径相对于仓库根目录。使用自定义目录时，为服务和会话
 脚本传相同的 `--root`。自定义端口同时传给 `serve.py` 和 `create_session.py`。
 
 ```sh
 python kara-previwer/scripts/create_session.py '歌名'
 python kara-previwer/scripts/publish.py SESSION proposal.json --base 0
-python kara-previwer/scripts/wait_for_events.py SESSION --after 0 --timeout 30
 python kara-previwer/scripts/pending_events.py SESSION
 python kara-previwer/scripts/claim_feedback.py SESSION FEEDBACK_UUID
 python kara-previwer/scripts/revise.py SESSION patch.json --base 1 --feedback FEEDBACK_UUID
@@ -34,10 +33,13 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 ### 事件、恢复与构建
 
-- `session_state.py` 返回的 `cursor` 是最新事件 ID。`wait_for_events.py --after ID` 返回 ID 之后的反馈、采用和内部状态事件。第一次从 0 开始。持续监听时，超时后用原游标继续等。修订发布或采用快照保存后再推进制作记录的用户事件游标。
+- 已绑定通知的会话由评审服务主动投递。用 `wait_for_events.py SESSION --after ID --timeout 0` 查询 ID 之后的反馈、采用和内部状态事件，第一次从 0 开始。修订发布或采用快照保存后再推进制作记录的用户事件游标。
 - 续作先读会话状态。未采用时用 `pending_events.py` 查未处理的反馈，用 `wait_for_events.py --after ID --timeout 0` 查对应的事件 ID。已采用时用状态里的 `accepted` token 核对快照和实际交付文件。
 - `create_session.py` 在 Codex 中会尝试绑定当前线程，服务通过本机 `codex queue --resume` 投递反馈。唤醒警告写入服务日志。旧会话可在原线程用 `connect_codex.py SESSION` 补接。隔离测试时给创建脚本传 `--no-notify`。
+- 从本机 Antigravity CLI（agy）会话在歌曲项目目录运行 `create_session.py` 时，用脚本的绝对路径。脚本读取 agy 提供的会话 ID 并自动绑定，返回 `agy_conversation`。之后可以结束当前一轮。评审服务收到网页反馈或采用后，会把完整提交交给原会话继续处理。
 - `snapshot.py` 保存采用版本、完整选值、模板资源和打轴数据。默认交付帧率是 60，可用 `--fps` 覆盖。相同快照可以重试。不同构建使用不同目录。`rebuild_hook.py` 从快照重建整曲 Hook，可用 `--python` 指向新的编译环境。当前会话也可以用 `export_hook.py SESSION lyrics.hook` 直接生成整曲 Hook。`kara-templater` 2.0 默认生成连续时间 Hook；使用只提供帧计数的宿主时，设置 `--fps 30000/1001` 等实际输入帧率。
+
+已有评审可以从原 agy 会话在歌曲项目目录运行 `connect_agy.py SESSION`，也可以从终端运行 `connect_agy.py SESSION CONVERSATION_ID --workdir PROJECT_DIR`。用 `agy conversations list --sort age --limit 0` 查看本机对话 ID。一个评审会话绑定一个 Agent 会话。保持评审服务运行，提交会在服务重启后继续投递。agy 后台续跑使用已登录的账户和正常工具权限，投递失败会在服务日志里显示，并保留原事件供重试。修订是否发布或采用文件是否生成，以实际产物为准。[agy 后台权限](https://antigravity.google/docs/cli/headless/#permissions-in-headless-mode)
 
 ### 聊天确认采用
 
