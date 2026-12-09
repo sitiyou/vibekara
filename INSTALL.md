@@ -72,6 +72,7 @@ uv pip install --python "PYTHON_PATH" "NAMIOTO_WHEEL.whl[webgpu]"
 - 打轴使用共享环境中的 `namioto` 和 `namioto-cli`。Linux 命令在 `.venv/bin/`，Windows 在 `.venv\Scripts\`。
 - 评审使用 `ffprobe`、适合歌词的字体和支持 WebGL 2 与 WebAssembly 的浏览器。本地服务与模板编译器均可用安装脚本打印的共享解释器。 [评审说明](kara-previwer/README.md#启动)
 - 合成视频使用带 `libplacebo` 滤镜的 FFmpeg 和可用的 Vulkan 驱动。 [kara-templater 使用指南](https://github.com/sitiyou/python-kara-templater/blob/main/docs/getting-started.md)
+- 新建歌曲工程推荐安装 `just`（例如 `uv tool install rust-just`）来运行工程根目录的 `justfile`；未安装 `just` 时，也可以直接运行 `justfile` 中对应的 `scripts/project_build.py` 命令。 [项目布局规范](docs/project-layout.md)
 
 ## 升级
 

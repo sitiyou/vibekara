@@ -16,6 +16,6 @@ description: 为 karaoke 找到并核对同一录音版本的音源、歌词、�
 
 分离时优先用工程或本地偏好指定的 `pymss`。默认直接调用其独立环境中的 `~/.vibekara/pymss/.venv/bin/pymss`（Windows 为 `~/.vibekara/pymss/.venv/Scripts/pymss.exe`）。设置了 `VIBEKARA_HOME` 时，用该目录替换 `~/.vibekara`。
 
-以最终原唱的开头为原曲零点。交接录音、歌词和本次所需画面或伴奏的具体路径，附来源、时长、对齐量的正负方向，以及是否已应用。存在 `production.md` 时记录到素材段。打轴阶段接收与原曲零点对齐的音轨，评审和导出可以共用同样的对齐事实。
+以最终原唱的开头为原曲零点。新建工程按[项目布局规范](../../docs/project-layout.md)将对齐后的权威素材放入 `media/`（`origin.*`、`offvocal.*`、`clean.mp4`、`cover.*`、`stems/`、`refs/`；多版本放 `versions/<slug>/media/`），内部文件名不带歌名；已有旧工程沿用原位置。交接录音、歌词和本次所需画面或伴奏的具体路径，附来源、时长、对齐量的正负方向，以及是否已应用。存在 `production.md` 时记录到素材段。打轴阶段接收与原曲零点对齐的音轨，评审和导出可以共用同样的对齐事实。
 
 原唱、MV 或伴奏的时间线有差异时，用 `audio-offset-finder` 测音频偏移，再用 FFmpeg 裁切或补静音。安装、偏移方向和复核步骤见[对齐音频零点和时长](../../docs/media.md#对齐音频零点和时长)。处理整轨 CUE 或下载参考媒体见[媒体准备](../../docs/media.md)。

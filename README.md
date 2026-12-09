@@ -62,7 +62,7 @@ flowchart LR
 | **3. 样式评审** | 浏览器 Wasm 实时预览与调参，支持多方向对比与截帧批注 | [kara-previwer](kara-previwer/README.md) · [首轮评审](docs/first-review.md) |
 | **4. 导出成片** | 编译独立着色器并渲染 1080p60 原唱 / 伴奏视频 | [kara-templater](https://github.com/sitiyou/python-kara-templater) · [投稿指南](docs/publishing.md) |
 
-Agent 在歌曲目录的 `production.md` 记录已完成阶段，便于续作。本机素材库、字体习惯与模板收藏可保存在[本地偏好](docs/preferences.md)。
+Agent 在歌曲目录的 `production.md` 记录已完成阶段，新建歌曲工程遵循[项目布局规范](docs/project-layout.md)（含跨平台 `justfile` 构建入口），便于续作。本机素材库、字体习惯与模板收藏可保存在[本地偏好](docs/preferences.md)。
 
 <details>
 <summary><b>进阶：从 Python 直接导出</b></summary>

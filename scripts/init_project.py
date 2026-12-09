@@ -1,0 +1,122 @@
+"""Initialize the standard layout for a vibekara song project."""
+
+import argparse
+import json
+import re
+from fractions import Fraction
+from pathlib import Path
+
+
+def version_slug(value: str) -> str:
+    if (
+        not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", value)
+        or value in {"default", "versions", "root", "main"}
+    ):
+        raise ValueError(f"invalid version slug: {value!r}")
+    return value
+
+
+def justfile(fps: str, offset_ms: int) -> str:
+    header = f'''set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+
+vibekara := env_var_or_default("VIBEKARA_HOME", home_directory() / ".vibekara")
+repo := env_var_or_default("VIBEKARA_REPO", vibekara / "checkout")
+python := env_var_or_default("VIBEKARA_PYTHON", vibekara / ".venv" / if os_family() == "windows" {{ "Scripts/python.exe" }} else {{ "bin/python" }})
+builder := repo / "scripts/project_build.py"
+fps := "{fps}"
+offset := "{offset_ms}"
+encoder := "auto"
+version := ""
+force := ""
+invoke := if os_family() == "windows" {{ "& " }} else {{ "" }}
+
+default:
+    @just --list
+'''
+    command = '{{invoke}}"{{python}}" "{{builder}}"'
+    common = '--version "{{version}}" --force-flag "{{force}}"'
+    timing = '--fps "{{fps}}" --offset-ms "{{offset}}"'
+    encode = '--encoder "{{encoder}}"'
+    recipes = (
+        ("hook", f"hook {timing}"),
+        ('pitch channel=""', f'pitch --channel "{{{{channel}}}}" {timing}'),
+        ("vocal", f"render --kind vocal {timing} {encode}"),
+        ("offvocal", "remux"),
+        ("visualizer", f"render --kind visualizer {timing} {encode}"),
+        ('sample t="12.0"', f'sample --time "{{{{t}}}}" {timing}'),
+        ("review-video", f"review-video {timing}"),
+        ("verify", f"verify {timing}"),
+        ("checksums", "checksums"),
+        ("all", f"all {timing} {encode}"),
+        ("all-versions", f"all-versions {timing} {encode}"),
+        ("clean", "clean"),
+        ("clean-all", "clean --all"),
+    )
+    return header + "".join(
+        f"\n{recipe}:\n    {command} {arguments} {common}\n" for recipe, arguments in recipes
+    )
+
+
+def initialize(project: Path, version: str | None, fps: str, offset_ms: int,
+               *, force_justfile: bool = False) -> dict:
+    if version is not None:
+        version_slug(version)
+    try:
+        rate = Fraction(fps)
+    except (ValueError, ZeroDivisionError) as error:
+        raise ValueError("--fps must be a number or a ratio such as 30000/1001") from error
+    if not 1 <= rate <= 240:
+        raise ValueError("--fps must be between 1 and 240")
+
+    project = project.expanduser().resolve()
+    project.mkdir(parents=True, exist_ok=True)
+    created, skipped = [], []
+    directories = ["media", "build", "dist"]
+    production = f"# {project.name}\n\n" + "\n".join(
+        f"## {section}\n" for section in ("制作范围", "素材", "打轴", "评审", "交付")
+    )
+    files = {"justfile": justfile(fps.strip(), offset_ms), "production.md": production}
+    if version is not None:
+        directories.append(f"versions/{version}/media")
+        files[f"versions/{version}/version.json"] = "{}\n"
+    for name in directories:
+        path = project / name
+        if path.is_dir():
+            skipped.append(name)
+        else:
+            path.mkdir(parents=True)
+            created.append(name)
+    for name, content in files.items():
+        mode = "w" if name == "justfile" and force_justfile else "x"
+        try:
+            with (project / name).open(mode, encoding="utf-8", newline="\n") as stream:
+                stream.write(content)
+        except FileExistsError:
+            skipped.append(name)
+        else:
+            created.append(name)
+    result = {"project": str(project), "created": created, "skipped": skipped}
+    if version is not None:
+        result["version"] = version
+    return result
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", nargs="?", type=Path, default=Path("."))
+    parser.add_argument("--version")
+    parser.add_argument("--fps", default="60")
+    parser.add_argument("--offset-ms", type=int, default=-100)
+    parser.add_argument("--force-justfile", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        result = initialize(args.project, args.version, args.fps, args.offset_ms,
+                            force_justfile=args.force_justfile)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
