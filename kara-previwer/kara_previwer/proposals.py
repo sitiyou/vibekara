@@ -2,7 +2,6 @@
 
 import filecmp
 import json
-import re
 from pathlib import Path
 
 from .bundle import (
@@ -19,7 +18,7 @@ CATALOG = {
     "presets": "title, description, values",
     "focus": "parameter names emphasized this round",
     "groups": "mapping from display title to parameter names",
-    "percent_of": "mapping from integer percentage fields to integer size fields",
+    "percent_of": "mapping from integer percentage fields to numeric size fields",
     "fonts": "mapping from parameter name to ordered font family names",
     "sample": "optional custom text used to preview fonts",
     "favorite": "saved template ID from preferences.py; supply target clip and compiler.project",
@@ -33,12 +32,8 @@ def decorate(p):
     names = {f["name"] for f in p["parameters"]}
     suggestions = p.setdefault("fonts", {})
     for f in p["parameters"]:
-        name = f["name"]
-        if f["kind"] == "text" and (
-            name.lower() in {"font", "fontname", "font_family", "ruby_font"}
-            or re.fullmatch(r"track\.\d+\.(font|rubyFont)", name)
-        ):
-            suggestions.setdefault(name, [])
+        if f.get("role") == "font":
+            suggestions.setdefault(f["name"], [])
     for field, options in suggestions.items():
         if field not in names or not isinstance(options, list):
             raise ValueError("invalid fonts field")
@@ -47,12 +42,13 @@ def decorate(p):
             raise ValueError("unknown focus or group field")
     percent_of = p.get("percent_of", {})
     integers = {f["name"] for f in p["parameters"] if f["kind"] == "int"}
+    numbers = {f["name"] for f in p["parameters"] if f["kind"] in ("int", "float")}
     if not isinstance(percent_of, dict) or any(
         not isinstance(size, str) or percent not in integers
-        or size not in integers or size in percent_of
+        or size not in numbers or size in percent_of
         for percent, size in percent_of.items()
     ):
-        raise ValueError("percent_of must link integer percentages to integer sizes")
+        raise ValueError("percent_of must link integer percentages to numeric sizes")
     return p
 
 
@@ -145,10 +141,10 @@ def revise(session, base, token, patch, directory=Path(".")):
     validate_values(option, values)
     result = {k: v for k, v in option.items() if k not in {"directions", "version"}}
     result.update(patch, values=values)
-    if values != option["values"] and size_names(result["parameters"]):
-        result["portable"] = portable_bundle(session, result, values)
     if values != option["values"]:
         result["clip"] = media_clock(option["clip"])
+        if "portable" in option:
+            result["portable"] = portable_bundle(session, result, values)
     result["not_inherited"] = dropped
     if alternatives:
         result["directions"] = []
@@ -181,11 +177,8 @@ def save_package(session, option, values):
         "version": option["version"],
         "values": values,
         "fonts": option.get("fonts", {}),
-        "faces": option.get("faces", {}),
         "percent_of": option.get("percent_of", {}),
-        "dependencies": list(
-            dict.fromkeys(["namioto", "kara-templater>=2.1.0,<3", *cfg.get("dependencies", [])])
-        ),
+        "dependencies": list(dict.fromkeys(cfg.get("dependencies", []))),
         "resources": cfg.get("resources", []),
     }
 
@@ -193,12 +186,12 @@ def save_package(session, option, values):
 def reuse(session, option, package, base):
     from tempfile import TemporaryDirectory
 
-    from .bundle import local_config
+    from .bundle import COMPILER_INPUTS, local_config
 
     if not option.get("config"):
-        raise ValueError("目标歌曲需要 KRC 与 MIDI 编译源")
+        raise ValueError("目标歌曲需要已保存的 Namioto .nto 工程")
     directory, meta = package
-    cfg = local_config(session, option)
+    cfg = {name: value for name, value in local_config(session, option).items() if name in COMPILER_INPUTS}
     cfg["script"] = str(directory / "template.py")
     cfg["dependencies"] = meta.get("dependencies", [])
     cfg["resources"] = {
@@ -213,7 +206,6 @@ def reuse(session, option, package, base):
         "clip": clip,
         "values": meta["values"],
         "fonts": meta["fonts"],
-        "faces": meta.get("faces", {}),
         "percent_of": meta.get("percent_of", {}),
         "compiler": cfg,
         "summary": "从我的模板开始",

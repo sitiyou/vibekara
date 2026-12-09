@@ -1,10 +1,11 @@
-// Web Worker that loads kara_core.wasm once, caches fetched OpenType fonts,
+// Web Worker that loads kara_core.wasm once, shares fonts across scene loads,
 // and compiles PreparedScene windows into packed WebGL2 resource buffers.
 
 let corePromise = null;
 const fontCache = new Map();
 const sceneLoads = new Map();
 let activeSceneUrl = null;
+let activeFontUrls = new Set();
 let preparedScene = null;
 
 async function ensureCore(wrapperUrl, wasmUrl) {
@@ -36,7 +37,7 @@ async function fetchFontBytes(url) {
       })
       .then((buf) => new Uint8Array(buf))
       .catch((error) => {
-        fontCache.delete(url);
+        if (fontCache.get(url) === promise) fontCache.delete(url);
         throw error;
       });
     fontCache.set(url, promise);
@@ -45,17 +46,32 @@ async function fetchFontBytes(url) {
 }
 
 function loadScene(sceneUrl, fonts) {
-  if (!sceneLoads.has(sceneUrl)) {
-    const load = Promise.all([
-      fetch(sceneUrl).then((res) => {
-        if (!res.ok) throw new Error(`场景数据加载失败 (${res.status})`);
-        return res.arrayBuffer();
-      }),
-      ...fonts.map((entry) => fetchFontBytes(entry.url)),
-    ]).finally(() => sceneLoads.delete(sceneUrl));
+  let load = sceneLoads.get(sceneUrl);
+  if (!load) {
+    load = {
+      users: 0,
+      data: Promise.all([
+        fetch(sceneUrl).then((res) => {
+          if (!res.ok) throw new Error(`场景数据加载失败 (${res.status})`);
+          return res.arrayBuffer();
+        }),
+        ...fonts.map((entry) => fetchFontBytes(entry.url)),
+      ]),
+    };
     sceneLoads.set(sceneUrl, load);
   }
-  return sceneLoads.get(sceneUrl);
+  load.users++;
+  return load;
+}
+
+function finishLoad(sceneUrl, load) {
+  if (--load.users > 0) return;
+  sceneLoads.delete(sceneUrl);
+  // A pending scene may still use bytes already fetched for another scene.
+  if (sceneLoads.size) return;
+  for (const url of fontCache.keys()) {
+    if (!activeFontUrls.has(url)) fontCache.delete(url);
+  }
 }
 
 function prepareScene(core, sceneUrl, fonts, sceneBytes, fontBytes) {
@@ -76,6 +92,7 @@ function prepareScene(core, sceneUrl, fonts, sceneBytes, fontBytes) {
     }
     preparedScene = next;
     activeSceneUrl = sceneUrl;
+    activeFontUrls = new Set(fonts.map((face) => face.url));
     return preparedScene;
   } finally {
     for (const face of faces) {
@@ -87,11 +104,24 @@ function prepareScene(core, sceneUrl, fonts, sceneBytes, fontBytes) {
 self.onmessage = async (event) => {
   const { id, wrapperUrl, wasmUrl, sceneUrl, fonts = [], start, end, fps } = event.data;
   try {
-    const core = await ensureCore(wrapperUrl, wasmUrl);
+    if (!sceneUrl) {
+      await Promise.all([
+        ensureCore(wrapperUrl, wasmUrl),
+        ...fonts.map((entry) => fetchFontBytes(entry.url)),
+      ]);
+      self.postMessage({ id, ok: true });
+      return;
+    }
     let prepared = preparedScene;
     if (activeSceneUrl !== sceneUrl || !prepared) {
-      const [sceneBytes, ...fontBytes] = await loadScene(sceneUrl, fonts);
-      prepared = prepareScene(core, sceneUrl, fonts, sceneBytes, fontBytes);
+      const compiler = ensureCore(wrapperUrl, wasmUrl);
+      const load = loadScene(sceneUrl, fonts);
+      try {
+        const [core, [sceneBytes, ...fontBytes]] = await Promise.all([compiler, load.data]);
+        prepared = prepareScene(core, sceneUrl, fonts, sceneBytes, fontBytes);
+      } finally {
+        finishLoad(sceneUrl, load);
+      }
     }
     const options = { sourceFps: fps };
     if (Number.isFinite(start)) options.start = start;

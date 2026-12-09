@@ -80,21 +80,20 @@ import sys
 
 from kara_templater import Color, Scene, Track, WipeHighlight
 
-sys.path.insert(0, "skills/vibekara-export/assets")
-from import_nto import load_nto
+sys.path.insert(0, "kara-previwer")
+from kara_previwer.timing import load_nto
 
-document = load_nto("song.nto", harmony_tracks="1")
+document = load_nto("song.nto")
 scene = Scene(width=document.width, height=document.height)
 body_size = round(document.height * 0.07)
 scene.add(
     Track(
-        source=document.lyric_sources,
+        source=document,
         font="sans-serif",
         size=body_size,
         ruby_size=round(body_size * 0.45),
         border=3.0,
         highlight=WipeHighlight(color=Color.hex("#38bdf8")),
-        bpm=document.bpm,
     )
 )
 scene.export("lyrics.hook")

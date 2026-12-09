@@ -13,13 +13,14 @@ import tempfile
 from pathlib import Path
 from threading import Lock, Thread
 
-from .font_sizes import is_body_size, size_names
+from .font_sizes import size_names
 from .hook import unpack
 
-SONG_INPUT_FILES = ("lyrics.krc", "vocal.mid", "song.json")
-LEGACY_SONG_FIELDS = ("krc", "midi", "wavetone", "offset_ms", "track_style", "colors")
+COMPILER_INPUTS = frozenset({"python", "script", "project", "offset_ms", "resources", "dependencies"})
+STORED_COMPILER_FIELDS = COMPILER_INPUTS | {"template", "compiler_stamp"}
 # Editable windows are regenerated when the Hook exporter changes its packing.
-_HOOK_CACHE_VERSION = 8
+_HOOK_CACHE_VERSION = 9
+_PORTABLE_CACHE_VERSION = 2
 
 
 def digest(path):
@@ -27,23 +28,16 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def store_song_input(source: Path, assets: Path) -> str:
-    """Copy the Namioto handoff as one immutable, content-addressed directory."""
-    with tempfile.TemporaryDirectory(dir=assets) as tmp:
-        staged = Path(tmp) / "song"
-        staged.mkdir()
-        for name in SONG_INPUT_FILES:
-            shutil.copyfile(source / name, staged / name)
-        key = hashlib.sha256(
-            "".join(digest(staged / name) for name in SONG_INPUT_FILES).encode()
-        ).hexdigest()
-        target = assets / key
-        try:
-            staged.rename(target)
-        except OSError:
-            if not target.is_dir():
-                raise
-    return f"assets/{key}"
+def validate_compiler_config(config, allowed):
+    if not isinstance(config, dict):
+        raise ValueError("compiler config must be an object")
+    if unknown := config.keys() - allowed:
+        raise ValueError(f"unknown compiler fields: {', '.join(sorted(unknown))}")
+    for required in ("python", "script", "project"):
+        if not isinstance(config.get(required), str) or not config[required]:
+            raise ValueError(f"compiler.{required} requires a path")
+    if Path(config["project"]).suffix.lower() != ".nto":
+        raise ValueError("compiler.project requires a saved Namioto .nto project")
 
 
 def check_media(path, role, clip):
@@ -140,14 +134,13 @@ def prepare(session, manifest, inherited=None):
         proposal.update(
             template=meta["template"],
             fonts=meta.get("fonts", {}),
-            faces=meta.get("faces", {}),
             percent_of=meta.get("percent_of", {}),
             values={**meta["values"], **proposal.get("values", {})},
         )
     if not proposal.get("template") or proposal["template"] == "default":
         raise ValueError("review requires an external template")
     if {
-        "config", "material_fields", "material_fields_allowed", "compiler_stamp", "portable", "component_fields", "size_fields", "size_tracks", "wasm",
+        "config", "material_fields", "compiler_stamp", "portable", "size_fields", "wasm",
     } & proposal.keys():
         raise ValueError("preview bindings and config are generated from the selected template")
     if "compiler" not in proposal and proposal.get("parameters"):
@@ -212,20 +205,11 @@ def prepare(session, manifest, inherited=None):
         clip[key] = session.register_media(source)
     if "compiler" in proposal:
         config = proposal.pop("compiler")
+        validate_compiler_config(config, COMPILER_INPUTS)
         config["template"] = proposal["template"]
         config["python"] = str((manifest.parent / config["python"]).absolute())
         config["script"] = store_file(config["script"])
-        if "project" in config:
-            if any(name in config for name in ("song_input", "krc", "midi", "wavetone", "track_style", "colors")):
-                raise ValueError("compiler.project supplies the saved lyrics and notes")
-            config["project"] = store_file(config["project"])
-        elif "song_input" in config:
-            if any(name in config for name in LEGACY_SONG_FIELDS):
-                raise ValueError("compiler.song_input supplies the KRC, MIDI and timing settings")
-            config["song_input"] = store_song_input(manifest.parent / config["song_input"], directory)
-        else:
-            for name in ("krc", "midi"):
-                config[name] = store_file(config[name])
+        config["project"] = store_file(config["project"])
         resources = config.pop("resources", {})
         if resources:
             stored = {}
@@ -261,22 +245,11 @@ def prepare(session, manifest, inherited=None):
                             raise
             config.update(script=f"assets/{key}/template.py", resources=list(stored))
         local = resolve_config(session.root, config)
-        schema = compile_job(local, describe=True)
-        local["component_defaults"] = schema.get("component_defaults", {})
-        choices = {k: v for k, v in (inherited or {}).items() if k in schema["values"]}
-        choices.update(proposal.get("values", {}))
-        if any(k not in schema["values"] or schema["values"][k] != v for k, v in choices.items()):
-            schema.update(compile_job(local, describe=True, values=choices))
-        config["component_defaults"] = local["component_defaults"] = schema.pop("component_defaults", {})
+        schema = compile_job(local, describe=True, values=proposal["values"], inherited=inherited or {})
         config["compiler_stamp"] = local["compiler_stamp"] = schema["compiler_stamp"]
         wasm_dir = Path(schema.pop("wasm_dir"))
         proposal["wasm"] = {key: store_file(wasm_dir / name) for key, name in
                             (("wrapper", "wrapper.mjs"), ("module", "kara_core.wasm"))}
-        proposal["component_fields"] = list(config["component_defaults"])
-        groups = proposal.setdefault("groups", {})
-        grouped = {key for keys in groups.values() for key in keys}
-        for title, keys in schema.pop("component_groups", {}).items():
-            groups.setdefault(title, []).extend(key for key in keys if key not in grouped)
         configs = session.root / "configs"
         configs.mkdir(exist_ok=True)
         content = json.dumps(config, sort_keys=True)
@@ -292,10 +265,6 @@ def prepare(session, manifest, inherited=None):
         window = segment_clip(clip, entry)
         proposal.update(schema)
         validate_values(proposal, proposal["values"])
-        if proposal.pop("material_fields_allowed", False):
-            proposal.update(compile_job(
-                local, material_fields=True, values=proposal["values"],
-            ))
         proposal["portable"] = portable_bundle(session, proposal, proposal["values"])
         proposal["hook"] = compiled(
             session, {**proposal, "clip": window}, proposal["values"]
@@ -394,13 +363,6 @@ def compile_job(config, *, worker=None, **options):
         lock.release()
 
 
-def complete_review_values(proposal, supplied):
-    """Older API clients send only the recipe fields. Use the published component settings."""
-    values = {key: proposal["values"][key] for key in proposal.get("component_fields", ())}
-    values.update(supplied)
-    return values
-
-
 def validate_values(proposal, values):
     fields = {f["name"]: f for f in proposal.get("parameters", [])}
     if set(values) != set(fields):
@@ -413,7 +375,7 @@ def validate_values(proposal, values):
             case "float" | "int":
                 types = (int,) if field["kind"] == "int" else (int, float)
                 valid = type(value) in types and math.isfinite(value)
-                if valid and is_body_size(name, field["kind"]):
+                if valid and field.get("role") == "body_size":
                     if value <= 0:
                         raise ValueError(f"{name}：正文字号必须大于 0")
                 elif valid:
@@ -438,13 +400,8 @@ def local_config(session, proposal):
 
 
 def resolve_config(root, config):
-    if "project" in config:
-        paths = ("script", "project")
-    elif "song_input" in config:
-        paths = ("script", "song_input")
-    else:
-        paths = ("script", "krc", "midi")
-    return {**config, **{name: str(root / config[name]) for name in paths}}
+    validate_compiler_config(config, STORED_COMPILER_FIELDS)
+    return {**config, **{name: str(root / config[name]) for name in ("script", "project")}}
 
 
 def _prepare_preview_scene(config, job):
@@ -475,11 +432,16 @@ def _export_window(config, clip, values, output, *, prefetch):
 
 
 def cache_values(proposal, values):
-    materials = proposal.get("material_fields", ())
-    if not materials:
-        return values
-    sizes = size_names(proposal.get("parameters", []))
-    return {**values, **{name: proposal["values"][name] for name in materials if name not in sizes}}
+    fields = proposal.get("parameters", ())
+    cached = dict(values)
+    for name in set(proposal.get("material_fields", ())).difference(size_names(fields)):
+        cached[name] = proposal["values"][name]
+    # JSON from the browser does not preserve the decimal point in values like 2.0.
+    for field in fields:
+        if field["kind"] == "float":
+            name = field["name"]
+            cached[name] = float(cached[name])
+    return cached
 
 
 def resource_path(proposal, values):
@@ -502,7 +464,7 @@ def portable_bundle(session, proposal, values):
     cached_vals = cache_values(proposal, values)
     key = hashlib.sha256(
         json.dumps(
-            [_HOOK_CACHE_VERSION, "portable", proposal["config"], cached_vals, proposal.get("compiler_stamp")],
+            [_PORTABLE_CACHE_VERSION, "portable", proposal["config"], cached_vals, proposal.get("compiler_stamp")],
             sort_keys=True,
         ).encode()
     ).hexdigest()
@@ -527,6 +489,8 @@ def portable_bundle(session, proposal, values):
                 font_dir=str(assets),
             )
             bundle = {"scene": f"assets/{scene_file.name}", "fonts": result["fonts"]}
+            if "size_hints" in result:
+                bundle["size_hints"] = result["size_hints"]
             staged_manifest = Path(tmp) / "portable.json"
             staged_manifest.write_text(json.dumps(bundle), encoding="utf-8")
             os.replace(staged_scene, scene_file)

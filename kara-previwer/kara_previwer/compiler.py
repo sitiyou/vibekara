@@ -7,7 +7,7 @@ import sys
 import tempfile
 import traceback
 from contextlib import redirect_stdout
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
 
@@ -20,45 +20,16 @@ def load_recipe(script, name):
 
 
 @lru_cache(maxsize=4)
-def load_song(krc, midi, offset_ms, colors, wavetone, track_style=()):
-    from namioto.karaoke.song_input import build_song
+def load_review_document(path, offset_ms):
+    from kara_previwer.timing import load_nto
 
-    from kara_previwer.timing import template_song
-
-    timing = build_song(Path(krc).read_text(), Path(midi).read_bytes(), wavetone=wavetone)
-    return template_song(timing, offset_ms=offset_ms, colors=dict(colors), track_style=dict(track_style))
-
-
-@lru_cache(maxsize=4)
-def load_timing_directory(directory):
-    from kara_previwer.timing import load_timing_directory as read_timing_directory
-
-    return read_timing_directory(directory)
-
-
-@lru_cache(maxsize=4)
-def load_project_song(path, offset_ms, harmony_tracks):
-    from kara_previwer.timing import load_project_song as read_project_song
-
-    return read_project_song(path, offset_ms=offset_ms, harmony_tracks=harmony_tracks)
-
-
-DEFAULT_OFFSET_MS = -100
+    return load_nto(path, offset_ms=offset_ms)
 
 
 def timing_key(job):
-    if "project" in job:
-        return (job["project"], job.get("offset_ms", DEFAULT_OFFSET_MS), job.get("harmony_tracks", ""))
-    if "song_input" in job:
-        return (job["song_input"],)
-    return (
-        job["krc"],
-        job["midi"],
-        job.get("offset_ms", DEFAULT_OFFSET_MS),
-        tuple(sorted((int(k), v) for k, v in job.get("colors", {}).items())),
-        job.get("wavetone", False),
-        tuple(sorted((int(k), v) for k, v in job.get("track_style", {}).items())),
-    )
+    from kara_previwer.timing import DEFAULT_OFFSET_MS
+
+    return job["project"], job.get("offset_ms", DEFAULT_OFFSET_MS)
 
 
 # One immutable whole-song scene per scene worker. Keep the editing worker free for
@@ -66,15 +37,6 @@ def timing_key(job):
 _scene_key = None
 _scene = None
 _prepared = None
-
-
-def build_scene(recipe, song, values, edits=None):
-    scene = recipe.build(song, values)
-    if edits:
-        from kara_previwer.components import ReviewedScene
-
-        return ReviewedScene(scene, edits, values)
-    return scene
 
 
 COMPILER_FILES = {".py", ".so", ".pyd", ".dll", ".dylib", ".wasm", ".mjs"}
@@ -96,7 +58,7 @@ def compiler_stamp(package_file):
     return digest.hexdigest()
 
 
-def shared_scene(job, recipe, song, values, timing, edits):
+def shared_scene(job, recipe, song, values, timing):
     global _scene_key, _scene, _prepared
     key = (
         job["script"],
@@ -104,12 +66,11 @@ def shared_scene(job, recipe, song, values, timing, edits):
         job.get("compiler_stamp"),
         timing,
         tuple(sorted(values.items())),
-        tuple(sorted(edits.items())),
     )
     if key != _scene_key:
         if job.get("cached_only"):
             return None, None
-        built = build_scene(recipe, song, values, edits)
+        built = recipe.build(song, values)
         prep = built.prepare()
         if _prepared is not None:
             _prepared.close()
@@ -120,12 +81,12 @@ def shared_scene(job, recipe, song, values, timing, edits):
 def material_fields(scene, fields, values):
     from kara_templater import Color
 
-    from kara_previwer.font_sizes import is_body_size
+    from kara_previwer.templates import ReviewField
 
     inputs = scene.material_inputs()
     names = []
     for field in fields:
-        if is_body_size(field.name, field.kind):
+        if isinstance(field, ReviewField) and (field.rebuild_scene or field.role == "body_size"):
             continue
         default = inputs.get(field.name)
         value = values[field.name]
@@ -151,24 +112,43 @@ def _store_font_bytes(font_dir: Path, data: bytes) -> str:
     return f"assets/{key}.font"
 
 
-def font_layers(draws):
-    """Yield the text-bearing layers in portable scene order, including nested groups."""
-    for draw in draws:
-        for kind in ("track", "text"):
-            if kind in draw:
-                yield kind, draw[kind]
-        if "group" in draw:
-            yield from font_layers(draw["group"]["draws"])
+def font_layers(payload):
+    """Identify font requests by their text and font settings, independent of draw order."""
+    def identity(request):
+        data = json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+    sources = [identity(source) for source in payload.get("lyricSources", ())]
+
+    def walk(draws):
+        for draw in draws:
+            if "track" in draw:
+                layer = draw["track"]
+                layout = layer["layout"]
+                ruby_style = layout.get("rubyStyle", {})
+                source = sources[layer["sourceRef"]] if "sourceRef" in layer else identity(layer["source"])
+                request = ("track", source, layer.get("font"), layer.get("rubyFont"),
+                           layout.get("bold"), layout.get("italic"), ruby_style.get("bold"), ruby_style.get("italic"))
+                yield identity(request), layer
+            elif "text" in draw:
+                layer = draw["text"]
+                yield identity(("text", layer["value"], layer.get("font"), layer.get("bold"), layer.get("italic"))), layer
+            elif "group" in draw:
+                yield from walk(draw["group"]["draws"])
+
+    yield from walk(payload["draws"])
 
 
 def export_with_reviewed_fonts(scene, reviewed, output, fps):
     from kara_templater import FontSource, compile_hook
 
     payload = scene.to_portable()
-    for (kind, layer), saved in zip(font_layers(payload["draws"]), reviewed["layers"], strict=True):
-        if kind != saved["kind"]:
-            raise ValueError("Reviewed font layers differ from the template")
-        layer.update(saved["stacks"])
+    layers = tuple(font_layers(payload))
+    stacks = reviewed["stacks"]
+    if {key for key, _ in layers} != stacks.keys():
+        raise ValueError("Font requests differ from the reviewed template")
+    for key, layer in layers:
+        layer.update(stacks[key])
     fonts = []
     for entry in reviewed["fonts"]:
         path = Path(entry["path"])
@@ -210,62 +190,36 @@ def _export_scene(scene, prepared, output, *, fps, start, duration, resources_ou
                 dest.write_bytes(data)
 
 
-def run(job, *, prepared_song=None):
+def run(job, *, document=None):
     import kara_templater
 
     expected = job.get("compiler_stamp")
     if expected and expected != compiler_stamp(kara_templater.__file__):
         raise ValueError("Compiler differs from the reviewed build. Use the original compiler or review again.")
     recipe = load_recipe(job["script"], job["template"])
-    if not recipe.semantic or "hook" not in recipe.formats:
-        raise ValueError("review requires a recipe registered with semantic=True and Hook support")
-    supplied = job.get("values", {})
-    defaults = job.get("component_defaults", {})
-    edits = {key: supplied[key] for key in defaults if key in supplied and supplied[key] != defaults[key]}
-    recipe_values = {key: value for key, value in supplied.items() if key not in defaults}
-    values = recipe.resolve(recipe_values)
-    timing = timing_key(job)
-    if prepared_song is not None:
-        song = prepared_song
-    elif "project" in job:
-        song = load_project_song(*timing)
-    elif "song_input" in job:
-        song = load_timing_directory(job["song_input"])
-    else:
-        song = load_song(*timing)
+    choices = job.get("values", {})
     if job.get("describe"):
-        from kara_previwer.components import inspect_components
-        scene = build_scene(recipe, song, values)
-        from kara_previwer.font_sizes import is_body_size, size_tracks
-        from kara_previwer.templates import parameter_value
-
-        payload = scene.to_portable()
-        controls = inspect_components(payload, {}, values)
-        component_defaults = {f.name: f.default for f in controls.fields}
-        selected = {f.name: parameter_value(f, supplied.get(f.name, f.default)) for f in controls.fields}
-        parameters = [asdict(field) for field in (*recipe.parameters, *controls.fields)]
-        for field in parameters:
-            if is_body_size(field["name"], field["kind"]):
-                field.update(low=0, high=None)
+        values, dropped = recipe.resolve_with_inherited(choices, job.get("inherited", {}))
+    else:
+        values = recipe.resolve(choices)
+    timing = timing_key(job)
+    song = document if document is not None else load_review_document(*timing)
+    if job.get("describe"):
+        parameters = [asdict(field) for field in recipe.parameters]
+        scene = recipe.build(song, values)
         return {
             "continuous_resources": True,
-            "size_tracks": size_tracks(payload) if any(is_body_size(f["name"], f["kind"]) for f in parameters) else [],
             "parameters": parameters,
-            "values": {**values, **selected},
-            "component_defaults": component_defaults,
-            "component_groups": controls.groups,
-            "visible_when": controls.visible_when,
-            "material_fields_allowed": recipe.validate is None and any(
-                field.kind in ("color", "int", "float") for field in recipe.parameters
-            ),
+            "values": values,
+            "not_inherited": dropped,
+            "material_fields": material_fields(scene, recipe.parameters, values) if recipe.validate is None else [],
             "compiler_stamp": compiler_stamp(kara_templater.__file__),
             "wasm_dir": str(kara_templater.wasm_assets_dir()),
         }
-    resolved = {**values, **defaults, **edits}
     if job.get("warm"):
         return {}
     if job.get("portable_output"):
-        scene = build_scene(recipe, song, values, edits)
+        scene = recipe.build(song, values)
         portable, resolved_fonts = scene.export_portable()
         font_dir = Path(job["font_dir"])
         fonts = [
@@ -278,29 +232,27 @@ def run(job, *, prepared_song=None):
             json.dumps(portable, ensure_ascii=False, separators=(",", ":")),
             encoding="utf-8",
         )
-        return {"values": resolved, "fonts": fonts}
-    if job.get("material_fields"):
-        scene = build_scene(recipe, song, values, edits)
-        return {"material_fields": material_fields(scene, recipe.parameters, values)}
+        result = {"values": values, "fonts": fonts}
+        if recipe.size_bindings is not None:
+            from kara_previwer.font_sizes import size_hints
+
+            result["size_hints"] = size_hints(scene, recipe, song, values)
+        return result
     if job.get("shared_scene"):
-        scene, prepared = shared_scene(job, recipe, song, values, timing, edits)
+        scene, prepared = shared_scene(job, recipe, song, values, timing)
         if prepared is None:
             return {"miss": True}
         if job.get("prepare_scene"):
             return {}
     else:
-        if "duration" in job:
-            song = replace(
-                song, preview_interval=(job["start"], job["start"] + job["duration"])
-            )
-        scene = build_scene(recipe, song, values, edits)
+        scene = recipe.build(song, values)
         prepared = None
     output = job.get("output")
     if not output:
         raise ValueError("评审编译请求缺少输出路径。请检查评审服务和编译器的版本是否一致。")
     if job.get("reviewed_fonts") is not None:
         export_with_reviewed_fonts(scene, job["reviewed_fonts"], output, job["fps"])
-        return {"values": resolved}
+        return {"values": values}
     _export_scene(
         scene,
         prepared,
@@ -310,7 +262,7 @@ def run(job, *, prepared_song=None):
         duration=job.get("duration"),
         resources_output=bool(job.get("resources_output")),
     )
-    return {"values": resolved}
+    return {"values": values}
 
 
 def module_stamp(path):
@@ -331,19 +283,16 @@ def track_producer_modules(watched):
                     watched[path] = module_stamp(path)
 
 
-def cold_project_song(job):
+def cold_review_document(job):
     """Overlap project parsing with importing the template in a fresh compiler."""
     import pickle
     import subprocess
 
-    from kara_previwer.timing import project_song
+    from kara_previwer.timing import document_from_timing
 
-    path, offset, harmony = timing_key(job)
-    try:
-        process = subprocess.Popen([sys.executable, __file__, "--read-project", path],
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except OSError:
-        return load_project_song(path, offset, harmony)
+    path, offset = timing_key(job)
+    process = subprocess.Popen([sys.executable, __file__, "--read-project", path],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     with process as reader:
         try:
             load_recipe(job["script"], job["template"])
@@ -354,7 +303,7 @@ def cold_project_song(job):
         payload, diagnostic = reader.communicate()
     if reader.returncode:
         raise ValueError(diagnostic.decode(errors="replace").strip())
-    return project_song(pickle.loads(payload), offset, harmony)
+    return document_from_timing(pickle.loads(payload), offset_ms=offset)
 
 
 def run_request(job):
@@ -368,8 +317,8 @@ def run_request(job):
     try:
         if thresholds[0]:
             gc.set_threshold(max(thresholds[0], 50_000), *thresholds[1:])
-        if "project" in job and "kara_templater" not in sys.modules:
-            return run(job, prepared_song=cold_project_song(job))
+        if "kara_templater" not in sys.modules:
+            return run(job, document=cold_review_document(job))
         return run(job)
     finally:
         gc.set_threshold(*thresholds)
@@ -395,8 +344,12 @@ if __name__ == "__main__":
                 result = {"result": run_request(job)}
         except Exception:  # noqa: BLE001 - report template errors across the subprocess boundary
             result = {"error": traceback.format_exc()}
-        if "kara_templater" in sys.modules:
-            root = Path(sys.modules["kara_templater"].__file__).parent
+        package = sys.modules.get("kara_templater")
+        if package is not None:
+            location = package.__file__
+            if location is None:
+                raise RuntimeError("kara_templater must be loaded from a package file")
+            root = Path(location).parent
             for path in root.iterdir():
                 if path.suffix in {".so", ".pyd", ".dll", ".dylib"} and path not in watched:
                     watched[path] = module_stamp(path)

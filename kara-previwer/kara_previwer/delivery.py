@@ -40,11 +40,12 @@ def reviewed_fonts(session, proposal, values):
         return None
     bundle = portable_bundle(session, proposal, values)
     scene = json.loads((session.root / bundle["scene"]).read_text(encoding="utf-8"))
-    layers = [
-        {"kind": kind, "stacks": {k: layer[k] for k in ("fonts", "rubyFonts") if k in layer}}
-        for kind, layer in font_layers(scene["draws"])
-    ]
-    return {"layers": layers, "fonts": [
+    stacks = {}
+    for key, layer in font_layers(scene):
+        indices = {name: layer[name] for name in ("fonts", "rubyFonts") if name in layer}
+        if stacks.setdefault(key, indices) != indices:
+            raise ValueError("One font request was rendered with conflicting font stacks")
+    return {"stacks": stacks, "fonts": [
         {"path": str(session.root / face["url"]), "index": face["index"]}
         for face in bundle["fonts"]
     ]}
@@ -60,7 +61,6 @@ def snapshot(session, proposal, item, fps, destination):
         "values": item["values"],
         "fps": fps,
         "fonts": proposal.get("fonts", {}),
-        "faces": proposal.get("faces", {}),
         "config": config.copy(),
     }
     if proposal.get("clip", {}).get("continuous"):
@@ -78,15 +78,7 @@ def snapshot(session, proposal, item, fps, destination):
                 shutil.copyfile(path, root / relative)
                 face["path"] = str(relative)
             manifest["reviewed_fonts"] = reviewed
-        files = [("script", "recipe/template.py")]
-        if "project" in config:
-            files.append(("project", "song.nto"))
-        elif "song_input" in config:
-            shutil.copytree(config["song_input"], root / "song")
-            manifest["config"]["song_input"] = "song"
-        else:
-            files.extend((("midi", "song.mid"), ("krc", "song.krc")))
-        for key, name in files:
+        for key, name in (("script", "recipe/template.py"), ("project", "song.nto")):
             (root / name).parent.mkdir(exist_ok=True)
             shutil.copyfile(config[key], root / name)
             manifest["config"][key] = name

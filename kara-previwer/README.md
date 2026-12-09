@@ -27,6 +27,11 @@ python kara-previwer/scripts/pending_events.py SESSION
 python kara-previwer/scripts/claim_feedback.py SESSION FEEDBACK_UUID
 python kara-previwer/scripts/revise.py SESSION patch.json --base 1 --feedback FEEDBACK_UUID
 python kara-previwer/scripts/session_state.py SESSION
+```
+
+可编译方案采用后可保存快照并重建整曲：
+
+```sh
 python kara-previwer/scripts/snapshot.py SESSION song/approved
 python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 ```
@@ -34,16 +39,17 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 ### 事件、恢复与构建
 
 - 已绑定通知的会话由评审服务主动投递。用 `wait_for_events.py SESSION --after ID --timeout 0` 查询 ID 之后的反馈、采用和内部状态事件，第一次从 0 开始。修订发布或采用快照保存后再推进制作记录的用户事件游标。
-- 续作先读会话状态。未采用时用 `pending_events.py` 查未处理的反馈，用 `wait_for_events.py --after ID --timeout 0` 查对应的事件 ID。已采用时用状态里的 `accepted` token 核对快照和实际交付文件。
+- 续作先读会话状态。未采用时用 `pending_events.py` 查未处理的反馈，用 `wait_for_events.py --after ID --timeout 0` 查对应的事件 ID。可编译方案已采用时，用状态里的 `accepted` token 核对快照和实际交付文件。
 - `create_session.py` 在 Codex 中会尝试绑定当前线程，服务通过本机 `codex queue --resume` 投递反馈。唤醒警告写入服务日志。旧会话可在原线程用 `connect_codex.py SESSION` 补接。隔离测试时给创建脚本传 `--no-notify`。
+- 评审服务启动时会升级已有的 Codex 通知绑定记录，沿用绑定的线程和已投递的事件游标。
 - 从本机 Antigravity CLI（agy）会话在歌曲项目目录运行 `create_session.py` 时，用脚本的绝对路径。脚本读取 agy 提供的会话 ID 并自动绑定，返回 `agy_conversation`。之后可以结束当前一轮。评审服务收到网页反馈或采用后，会把完整提交交给原会话继续处理。
-- `snapshot.py` 保存采用版本、完整选值、模板资源和打轴数据。默认交付帧率是 60，可用 `--fps` 覆盖。相同快照可以重试。不同构建使用不同目录。`rebuild_hook.py` 从快照重建整曲 Hook，可用 `--python` 指向新的编译环境。当前会话也可以用 `export_hook.py SESSION lyrics.hook` 直接生成整曲 Hook。`kara-templater` 2.0 默认生成连续时间 Hook；使用只提供帧计数的宿主时，设置 `--fps 30000/1001` 等实际输入帧率。
+- 以下构建命令适用于含 `compiler` 的方案。`snapshot.py` 保存采用版本、完整选值、模板资源和打轴数据。默认交付帧率是 60，可用 `--fps` 覆盖。相同快照可以重试。不同构建使用不同目录。`rebuild_hook.py` 从快照重建整曲 Hook，可用 `--python` 指向新的编译环境。也可以用 `export_hook.py SESSION lyrics.hook` 从已采用的会话直接生成整曲 Hook。`kara-templater` 2.0 默认生成连续时间 Hook；使用只提供帧计数的宿主时，设置 `--fps 30000/1001` 等实际输入帧率。
 
 已有评审可以从原 agy 会话在歌曲项目目录运行 `connect_agy.py SESSION`，也可以从终端运行 `connect_agy.py SESSION CONVERSATION_ID --workdir PROJECT_DIR`。用 `agy conversations list --sort age --limit 0` 查看本机对话 ID。一个评审会话绑定一个 Agent 会话。保持评审服务运行，提交会在服务重启后继续投递。agy 后台续跑使用已登录的账户和正常工具权限，投递失败会在服务日志里显示，并保留原事件供重试。修订是否发布或采用文件是否生成，以实际产物为准。[agy 后台权限](https://antigravity.google/docs/cli/headless/#permissions-in-headless-mode)
 
 ### 聊天确认采用
 
-用户在聊天中明确说“没问题，导出”时，先用 `session_state.py SESSION` 核对这句话对应的版本、候选和完整 `values`。已发布方案的选值在 `revisions[version - 1]` 中，候选编号 0 指主方案，编号 1 起对应其 `directions`。如果用户确认的是某次已提交的调参，用那条反馈事件的 `version`、`direction` 和 `values`。新修订已经继承反馈时，以用户确认的新修订为准。
+可编译方案的整曲导出需要采用记录。用户在聊天中明确说“没问题，导出”时，先用 `session_state.py SESSION` 核对这句话对应的版本、候选和完整 `values`。已发布方案的选值在 `revisions[version - 1]` 中，候选编号 0 指主方案，编号 1 起对应其 `directions`。如果用户确认的是某次已提交的调参，用那条反馈事件的 `version`、`direction` 和 `values`。新修订已经继承反馈时，以用户确认的新修订为准。
 
 已有匹配的 `accepted` token 时直接保存快照。若 `accepted` 为空，可在原评审页选中已确认的版本和候选，核对控件选值后代为点击「采用这版」。使用本地 API 时，向原会话的 `POST /s/<sid>/submit` 提交同一选择。
 
@@ -56,7 +62,14 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 媒体文件以片段开头为本地零点。`clip.start` 是该点在原曲中的秒数，`clip.duration` 与提供的媒体时长一致。相对路径以方案 JSON 所在目录为基准。`clip.fps` 为 1–240 的整数。
 评审会话只登记 `clip.audio`、`clip.background` 和 `clip.fallback` 的源文件路径，播放和原生渲染直接读取这些文件。需要回看评审时，请保留原路径和文件内容。移走源文件后，对应媒体无法加载。
-只评审片段时，可以使用 kara-templater 为相同时间窗口导出的单 MAIN pass Hook，并保留其 PTS 参数。
+只评审现成片段时，用 `hook` 指向预编译 `.hook`，省略 `compiler`。`template` 仍须提供，不能留空或填 `"default"`。只读片段评审支持播放、逐帧定位、截帧批注和提交意见。可用 `alternatives` 比较同一片段的多个候选，也可用 `revise.py` 的 `manifest` 发布修订。
+
+预编译方案不提供模板调参、按需分段或模板收藏。网页可以记录采用事件；没有可编译模板和 `.nto`，该方案无法保存采用快照或生成整曲 Hook。
+
+预编译 `.hook` 必须是 `kara-templater` 为同一时间窗口导出的单 `MAIN` pass Hook，包含 `KARAMASK` 与 `KARADATA` 纹理并保留 `//!PARAM PTS` 参数：
+
+- **连续时间 Hook**（`kara-templater` 2.0 默认）：窗口起点须与 `clip.start` 一致（按单精度浮点核对），窗口终点须覆盖至 `clip.start + clip.duration` 或更晚；发布后会话自动启用连续时间模式。
+- **帧时钟 Hook**：不要设置 `clip.continuous: true`。`clip.start * clip.fps` 须对齐到整帧；Hook 的帧率须等于 `clip.fps`，起始帧须等于 `clip.start * clip.fps`，帧数须覆盖 `clip.duration`。
 
 评审页默认使用 `kara-templater` 2.0 的连续时间 Hook，按歌曲时间渲染。播放视频时，支持视频帧回调的浏览器以最近提交给合成器的视频帧时间为参考，按媒体时钟推进两帧之间的动画。暂停跳转使用选定的时间。连续预览截帧时，批注和历史对照使用画面实际呈现的歌曲时间。批注同时保存所属帧号，供定位对应资源窗口。`clip.fps` 决定逐帧步长和原生视频回退的帧率。
 
@@ -72,7 +85,7 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 }
 ```
 
-整曲交付需要可编译方案。`compiler.project` 指向保存好的 `.nto`，`compiler.python` 填写[安装脚本](../INSTALL.md)返回的解释器路径，或复用已验证的编译环境。可选的 `compiler.offset_ms` 设置预览与交付偏移，默认 `-100`，让歌词时间提前 100 ms。`compiler.harmony_tracks` 可列出逗号分隔的和声 MIDI 渠道。服务在发布时复制可信模板、资源和工程。采用快照保留这些输入和构建规格。模板注册范例见[基础模板](../skills/vibekara-export/assets/template.py)。
+需要在线调参、浏览器 Wasm 重编、模板收藏或整曲交付时，使用 `.nto` 加可编译模板方案（含 `compiler`，由服务生成预览资源而非手填 `hook`）。`compiler.project` 指向保存好的 `.nto`，`compiler.python` 填写安装脚本返回的解释器路径，或复用已验证的编译环境。可选的 `compiler.offset_ms` 设置预览与交付偏移，默认 `-100`，让歌词时间提前 100 ms。声部分轨由模板的 `SourceFilter(midi_channels=...)` 指定。服务在发布时复制可信模板、资源和工程。采用快照保留这些输入和构建规格。 [安装脚本](../INSTALL.md) · [基础模板](../skills/vibekara-export/assets/template.py)
 
 下面是用基础模板 `basic` 评审整曲动态视频的完整方案。示例录音长 180 秒，起播点为第 10 秒。按实际媒体填写时长、画幅和起播帧，将 `compiler.python` 换为共享环境的解释器，并填写相对于方案文件的模板、工程和媒体路径。
 
@@ -92,19 +105,39 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 }
 ```
 
-模板通过 `register(registry)` 注册，构建函数接收 `kara_previwer.timing.TemplateSong` 和参数值，再返回 `kara_templater.Scene`。评审和整曲构建共用这个入口。已有采用快照换用渲染环境时，可给 `rebuild_hook.py` 传 `--python`。
+模板通过 `register(registry)` 注册，构建函数接收同一个 `kara_templater.Document` 和参数值，返回 `kara_templater.Scene`。评审和整曲构建共用这个入口。整句的 MIDI 通道、各计时片段的颜色通道和章节分别记录。采用快照换用渲染环境时，可给 `rebuild_hook.py` 传 `--python`，该环境需提供快照所用的代码版本。
 
 模板可以用 `kara-templater` 的 `PaintInput` 将 WGSL 材质专用的颜色或数值绑定到同名字段。浏览器直接更新 WebGL 2 uniform，正式 Hook 在编译时使用完整选值。参与布局、字体、描边、时序或跨字段校验的参数会触发浏览器请求 `POST /s/<sid>/scene`。服务返回场景和字体资源的路径，浏览器按需加载，由 Web Worker 中的 `kara_core.wasm` 编译为 WebGL 2 资源。
 
-浏览器端编译使用的 `kara_core.wasm` 与 `wrapper.mjs` 由 `kara-templater` wheel 自带，评审服务通过 `/s/<sid>/wasm/*` 强缓存提供，字体通过 `/s/<sid>/assets/<sha256>.font` 按内容去重缓存。浏览器不支持 WebGL 2 或纹理超限时，服务调用含 Vulkan/libplacebo 和 libvpx-vp9 的 FFmpeg 渲染所选片段，或使用 `clip.fallback` 中已提供的原生短片。
+同一个字段同时绑定 `PaintInput` 和参与场景计算时，用 `ReviewField(..., rebuild_scene=True)` 声明。该字段每次修改都会重建场景，使材质、绘制和布局共同使用新值。
+
+浏览器端编译使用的 `kara_core.wasm` 与 `wrapper.mjs` 由 `kara-templater` wheel 自带。发布时，服务将这两份文件和字体按内容散列保存到 `/s/<sid>/assets/`，供该版评审使用。可编辑预览用已发布的 Hook 绘制首帧后，可以在后台预载 Wasm 和当前字体，首次结构编辑直接复用这些资源。浏览器不支持 WebGL 2 或纹理超限时，服务调用含 Vulkan/libplacebo 和 libvpx-vp9 的 FFmpeg 渲染所选片段，或使用 `clip.fallback` 中已提供的原生短片。
 
 `wait_for_events.py` 与 `pending_events.py` 返回的 `session_dir` 是本机绝对路径。把它与每条批注的 `image`、`annotated` 相连即可读取原图和标记图。多个完整候选可放在 manifest 的 `presets` 数组中，每项含 `title` 和对当前方案的 `values` 覆盖。比较旧版时仍可明确采用该版，后续整曲导出沿用当时的快照。
 
-## 标准组件选项
+## 模板参数
 
-发布可编译模板时，评审器按轨道和导唱预设生成控件。正文和注音各有字体选择器，可搜索本机字库或直接输入名称。字号、注音比例、字距、描边和原场景中的待唱色、阴影色、扫光强度可独立调整。高级选项收起常用参数之外的设置，方案可用 `focus` 指定常用项。歌词高亮可切换连续扫色或逐音换色。使用入离场预设的轨道可选入场、离场和同行变形时长。导唱符提供扫灯、逐拍灭灯、音量柱、倒数条和数字倒数。结构化歌词标记支持切换行内和行首上下方的位置。灯号还可以选择形状。导唱可调步数和每步期望秒数，有 BPM 时自动吸附到最接近的二次幂拍长。初始选值来自模板生成的场景，编辑后的值随候选、反馈和采用快照保存。模板通过自己的参数继续控制歌曲专属效果。
+评审控件由模板在 `register` 中声明。用 `kara_previwer.templates.body_size` 和 `font_family` 指定字号与字体编辑器，用 `Field` 声明颜色、开关、选择和数值。`ReviewField.visible_when` 按其他参数的值显示控件，例如只在导唱启用时显示步数。给参数起能在修订间保留的名字，例如 `voice_em`、`chorus_color`、`count_in_steps`。`build(song, values)` 应用这些值，浏览器和采用重建使用同一套参数。方案可用 `focus` 指定常用项。
 
-正文和注音的字号由方案的编译器解释。kara-templater 的字号以每 em 的画布像素数表示。滑杆根据轨道区域、歌词长度、字距和注音比例估算建议范围。换字体即可预览，也可在滑杆旁输入任意合法正字号；实际效果以预览为准。发布时会保存编译器配套的 Wasm，采用快照记录编译器指纹。独立重建需使用相同编译器。
+```python
+from kara_previwer.templates import Field, ReviewField, body_size, font_family
+
+parameters = (
+    font_family("voice_font", "sans-serif"),
+    body_size("voice_em", 72.0),
+    Field("count_in", "bool", True, "章首导唱"),
+    ReviewField("count_in_steps", "int", 3, "倒数步数", low=1, high=8, step=1,
+                visible_when={"count_in": (True,)}),
+)
+```
+
+将 `parameters` 传给 `registry.add`。`body_size` 的初始值用整数时只接受整数，用浮点数时接受小数。`visible_when` 控制面板显示，模板按自己的开关决定是否绘制该组件。
+
+显式 `focus` 指定首屏字段。未指定时，最多五个字段的模板直接显示全部可见控件；字段更多时突出字号和字体，其余可见控件归入「高级选项」。
+
+`registry.add(..., size_bindings={"voice_em": {"lead": 1}})` 用 `Track(id="lead")` 的实测字形和行位空间给 `voice_em` 建议滑杆范围。内层值表示一个控件单位对应多少轨道本地像素。跟分辨率或其他参数相关时，`size_bindings` 可用返回同一格式的函数 `(document, values) -> bindings`。同一控件绑定多轨时，先分别换回控件单位，再取最小值；缺席或无可测量唱句的轨道不参与。例如基准字号在 720p 下乘 `2/3`，轨道测得 `60` px 就建议到 `90`。
+
+未获得测量建议时，滑杆用 `body_size(..., high=...)` 声明的范围（默认上端为初始值的两倍）。`suffix` 可标注控件单位，例如 ` px @ 1080p`。换字体或排版后，新场景显示成功时刷新建议；切换播放窗口时复用测量。输入框可接受超出建议的正字号，刷新建议也会保留当前值。发布时会保存编译器配套的 Wasm，采用快照记录编译器指纹。独立重建需使用相同编译器。
 
 ## 候选与差量修订
 
@@ -118,13 +151,15 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 }
 ```
 
-用 `"percent_of": {"ruby_percent": "size"}` 为一个整数比例字段显示换算后的字号。示例中的 `ruby_percent` 和 `size` 都由模板声明，分别用 `%` 和 ` px` 作为字段后缀。浏览器拖动时显示四舍五入的字号，模板按相同规则应用。
+用 `"percent_of": {"ruby_percent": "size"}` 为一个整数比例字段显示换算后的字号。基准字号 `size` 可以是整数或小数。两个字段都由模板声明，分别用 `%` 和基准字号的单位作后缀。浏览器拖动时显示四舍五入的字号，模板按相同规则应用。
 
 收到反馈后，将 patch 交给 `revise.py`。`values` 只写本轮改动，`focus` 控制首屏细调字段。用户随时可展开其他参数或回看旧版。需要替换模板时传 `manifest` 路径，需要增添候选时传 `alternatives` 路径数组。无法继承的字段列在 `not_inherited`。模板附带的数据文件用 `compiler.resources` 指定，例如 `{"textures/star.png": "art/star.png"}`，脚本以自身所在目录为基准读取。发布、收藏和导出都会复制这些资源。
 
 ```json
 {"values":{"border":7,"rate":0.5},"focus":["border","rate"],"summary":"加厚描边，减少星屑"}
 ```
+
+收藏会记录方案在 `compiler.dependencies` 中声明的依赖。复用收藏时使用目标工程的 `compiler.python`；默认环境按[安装说明](../INSTALL.md)准备。
 
 ## 播放与收藏
 
@@ -158,6 +193,7 @@ ffmpeg -n -i aligned.mp4 -map 0:v:0 -map 0:a:0 \
 
 用装有 `pytest` 的开发解释器，在 `kara-previwer/` 目录运行
 `python -m pytest`。测试覆盖方案、反馈、快照、分段和导出。
+运行 `node --test tests/*.test.mjs` 验证暂停定位、播放预取及切换场景后的字体缓存。
 
 前端需要 Node.js 20.19+（20.x）或 22.12+。从 `kara-previwer/` 运行
 `npm ci` 和 `npm run build`，将结果写入 `kara_previwer/web/`。

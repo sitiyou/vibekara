@@ -28,13 +28,13 @@
 
 ## 选择导唱符
 
-行内、行首上方和行首下方的导唱优先用 `LyricCue` 交给轨道排版。上方和下方用 `placement="independent"` 配预设的 `lineEdge`。每盏指示灯与正文字号的比例由 `sizeRatio` 控制。需要明确指定同字号时用 `1.0`。只有单独绘制装饰时，才需要自行处理装饰与正文、注音之间的间距。
+行内、行首上方和行首下方的逐句导唱，用 `Track.line_cues` 按唱句 ID 绑定 `LyricCue`；章首自动倒数用 `Track.chapter_cue`。上方和下方用 `placement="independent"` 配预设的 `line_edge`。每盏指示灯与正文字号的比例由 `size_ratio` 控制。需要明确指定同字号时用 `1.0`。只有单独绘制装饰时，才需要自行处理装饰与正文、注音之间的间距。
 
 有明确的段首引导需求时，为正文配一套导唱符。默认让导唱符沿用正文的描边、阴影、辉光和渐变；自绘导唱符时也按正文的笔形和装饰配色。选一帧导唱符和正文同时出现的画面，核对缩小后的轮廓是否清楚、待唱和已唱是否容易区分。备选要改变用户读拍的方式，例如连续扫过一组拍点，或逐拍读出数字。逐拍亮灭、整拍换色和连续扫色用各自准确的名称。承诺扫色时，检查一拍中途能同时看到扫前和扫后两侧。核对最后一拍与入唱的衔接。
 
 ## 组织评审控件
 
-发布可编译方案时，评审器从歌词轨读取当前高亮、入离场和导唱预设，自动提供对应控件。结构化导唱标记可调行内、行首上方或下方的位置。各候选保留自己的模板选值。模板中用字段暴露本曲专属的描边、配色、装饰和 WGSL 材质强度。
+在模板的 `register` 中为需要调整的设置声明具名参数。用 `body_size` 和 `font_family` 开放字号滑杆和字体选择，用 `Field` 声明高亮、入离场、导唱和其他可编辑项。`ReviewField.visible_when` 可以按另一个参数的选值控制显示，例如只在启用导唱时显示步数。各候选保留自己的模板选值。模板的 `build` 在测量字形和摆放自绘效果前应用选值。
 用 `PaintInput` 绑定支持实时更新的材质参数。检查字体是否安装且覆盖本曲字形。
 [方案字段](../kara-previwer/README.md#候选与差量修订)
 
@@ -44,7 +44,7 @@
 
 ### 试编与布局检查
 
-从 vibekara 仓库根目录运行，用方案的 `compiler.python` 替换下面的 `python`，填入工程、模板和已注册的候选 ID。试编非默认选值时，每项传一个 `--set KEY=VALUE`；时间偏移与和声渠道沿用方案设置。
+从 vibekara 仓库根目录运行，用方案的 `compiler.python` 替换下面的 `python`，填入工程、模板和已注册的候选 ID。试编非默认选值时，每项传一个 `--set KEY=VALUE`。时间偏移沿用方案设置。声部分轨由模板的 MIDI 通道选择器决定。
 
 ```sh
 python skills/vibekara-export/assets/render_hook.py song.nto candidate.hook --script template.py --template basic
@@ -58,12 +58,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path("kara-previwer").resolve()))
 from kara_previwer.templates import load_templates
-from kara_previwer.timing import load_project_song
+from kara_previwer.timing import load_nto
 
-song = load_project_song("song.nto", offset_ms=-100, harmony_tracks="")
+song = load_nto("song.nto", offset_ms=-100)
 recipe = load_templates([Path("template.py")]).get("basic")
 scene = recipe.build(song, recipe.resolve({}))
-print(scene.layout()["conflicts"])
+print(scene.layout().conflicts)
 ```
 
 正文和注音以每 em 的画布像素指定。换字体后检查最长行、注音与导唱的位置，滑杆范围只用于调参。

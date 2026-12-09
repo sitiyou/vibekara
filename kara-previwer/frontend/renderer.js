@@ -1,4 +1,4 @@
-import { unpackResources } from "./wasm-compiler";
+import { unpackResources } from "./wasm-compiler.js";
 
 export function materialValues(proposal, values) {
   return Object.fromEntries(

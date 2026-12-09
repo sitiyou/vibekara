@@ -24,7 +24,6 @@ from urllib.parse import parse_qs, urlsplit
 from .bundle import (
     compile_job,
     compiled,
-    complete_review_values,
     editing_clip,
     local_config,
     native_preview,
@@ -40,6 +39,7 @@ from .store import MEDIA_ROUTE, Conflict, Session
 # Paused media elements can stop draining an open-ended range for minutes.
 MEDIA_RANGE_BYTES = 512 * 1024
 MEDIA_EXTENSIONS = {".mp4", ".webm", ".ogg", ".wav", ".m4a", ".mp3"}
+WASM_CONTENT_TYPES = {".wasm": "application/wasm", ".mjs": "text/javascript; charset=utf-8"}
 FONT_CACHE_SECONDS = 60
 FONT_FAMILY_FORMAT = "%{family[0]}\t%{family}\t%{fullname}\t%{postscriptname}\t%{familylang}\t%{lang}\n"
 FONT_REGIONS = {
@@ -197,10 +197,24 @@ class ReviewServer(ThreadingHTTPServer):
         self.root = root
         self.executor = executor
         self.warm_lock = Lock()
-        self.warmed: set[str] = set()
+        self.warmed: set[tuple[Path, str]] = set()
         self.font_lock = Lock()
         self.font_cache_until = 0
         self.font_catalog = {"groups": {}, "locales": {}}
+
+    def warm_compiler(self, session, proposal):
+        if proposal is None or "config" not in proposal:
+            return
+        key = session.root, proposal["config"]
+        with self.warm_lock:
+            if key in self.warmed:
+                return
+            self.warmed.add(key)
+            self.executor.submit(
+                compile_job, local_config(session, proposal),
+                worker="metadata" if proposal.get("portable") else None,
+                values=proposal.get("values", {}), warm=True,
+            )
 
     def font_families(self):
         with self.font_lock:
@@ -267,7 +281,6 @@ class Handler(BaseHTTPRequestHandler):
             values = data["values"]
             if not isinstance(values, dict):
                 raise ValueError("invalid parameter snapshot")
-            values = data["values"] = complete_review_values(proposal, values)
             validate_values(proposal, values)
             # Agent only receives values actually rendered by this revision.
             clip = editing_clip(proposal, values)
@@ -283,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("fixed candidate")
                 bundle = portable_bundle(session, proposal, values)
                 hook = resource_path(segment, values)
-                return self.respond({"scene": bundle["scene"], "fonts": bundle["fonts"], "hook": hook})
+                return self.respond({**bundle, "hook": hook})
             if values == proposal.get("values", {}) and window == initial:
                 hook = proposal["hook"]
             elif "config" in proposal:
@@ -314,7 +327,10 @@ class Handler(BaseHTTPRequestHandler):
             if route == "native":
                 return self.respond({"video": native_preview(session, segment, hook, values)})
             if route == "render":
-                return self.respond({"hook": hook})
+                reply = {"hook": hook}
+                if "size_hints" in proposal.get("portable", {}):
+                    reply["size_hints"] = portable_bundle(session, proposal, values)["size_hints"]
+                return self.respond(reply)
             if route == "submit":
                 valid_hooks = {hook}
                 if "config" in proposal:
@@ -333,7 +349,6 @@ class Handler(BaseHTTPRequestHandler):
                         state["revisions"][revision - 1], frame.get("direction", 0)
                     )
                     clip = editing_clip(design, frame["values"])
-                    frame["values"] = complete_review_values(design, frame["values"])
                     validate_values(design, frame["values"])
                     if (frame["fps"], frame["start"], frame["clip"]) != (
                         clip["fps"],
@@ -384,14 +399,7 @@ class Handler(BaseHTTPRequestHandler):
             if state is None:
                 return self.respond(None)
             if state["revisions"]:
-                p = state["revisions"][-1]
-                if "config" in p:
-                    with server.warm_lock:
-                        if p["config"] not in server.warmed:
-                            server.warmed.add(p["config"])
-                            server.executor.submit(
-                                compile_job, local_config(session, p), warm=True
-                            )
+                server.warm_compiler(session, state["revisions"][-1])
             for revision in state["revisions"]:
                 for option in [revision, *revision.get("directions", [])]:
                     decorate(option)
@@ -438,11 +446,7 @@ class Handler(BaseHTTPRequestHandler):
                 if stamp != compiler_stamp(kara_templater.__file__):
                     raise ValueError("此评审需要原编译器，请切回原环境或重新发布")
             immutable = bool(stamp)
-            content_type = (
-                "application/wasm"
-                if name.endswith(".wasm")
-                else "text/javascript; charset=utf-8"
-            )
+            content_type = WASM_CONTENT_TYPES[path.suffix]
         elif MEDIA_ROUTE.fullmatch(route):
             path = session.media_path(route)
         elif re.fullmatch(
@@ -455,8 +459,12 @@ class Handler(BaseHTTPRequestHandler):
                 content_type = "application/json; charset=utf-8"
             elif route.endswith(".font"):
                 content_type = "application/octet-stream"
+            else:
+                content_type = WASM_CONTENT_TYPES.get(path.suffix)
         elif not route or re.fullmatch(r"ui/[\w.-]+", route):
             path = Path(__file__).with_name("web") / (route or "index.html")
+            if not route:
+                server.warm_compiler(session, session.latest_proposal())
         else:
             raise FileNotFoundError
         with path.open("rb") as f:
@@ -519,12 +527,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(root, port):
+    from .notify import upgrade_bindings, watch
+
     with (
         ThreadPoolExecutor(max_workers=1) as executor,
         ReviewServer(root, port, executor) as server,
     ):
-        from .notify import watch
-
+        upgrade_bindings(root)
         stop = Event()
         notifications = [
             Thread(target=watch, args=(root, stop, backend), daemon=True)

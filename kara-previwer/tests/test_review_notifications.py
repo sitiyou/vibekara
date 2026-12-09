@@ -64,13 +64,19 @@ def test_agy_replays_committed_event_only_after_resuming_bound_conversation(
     }
 
 
-def test_existing_codex_binding_keeps_its_destination_and_cursor(tmp_path, monkeypatch):
+@pytest.mark.parametrize("upgrade_first", [True, False])
+def test_existing_codex_binding_keeps_its_destination_and_cursor(tmp_path, monkeypatch, upgrade_first):
     session = Session.create(tmp_path, "song")
     session.publish(0, {})
     thread = str(uuid.uuid4())
     with closing(sqlite3.connect(session.root / notify.BINDING)) as db, db:
         db.execute("CREATE TABLE binding (singleton, thread, home, binary, cursor)")
         db.execute("INSERT INTO binding VALUES (1,?,?,?,1)", (thread, "/home", "codex"))
+    if upgrade_first:
+        notify.upgrade_bindings(tmp_path)
+        notify.upgrade_bindings(tmp_path)
+    else:
+        notify.forward(session)
     monkeypatch.setattr(notify.shutil, "which", lambda name: name)
     with pytest.raises(ValueError, match="another agent session"):
         notify.bind_agy(session, str(uuid.uuid4()), tmp_path)
@@ -82,3 +88,11 @@ def test_existing_codex_binding_keeps_its_destination_and_cursor(tmp_path, monke
     queue.assert_called_once()
     assert queue.call_args.args[1] == thread
     assert queue.call_args.args[-1]["token"] == token
+
+
+def test_forward_ignores_a_binding_that_has_not_committed_its_table(tmp_path):
+    session = Session.create(tmp_path, "song")
+    with closing(sqlite3.connect(session.root / notify.BINDING)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE binding (thread TEXT)")
+        notify.forward(session)

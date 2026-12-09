@@ -65,26 +65,35 @@ export function createWasmCompiler(stamp, assets) {
   }
 
   const version = stamp ? "?v=" + encodeURIComponent(stamp) : "";
+  function request(fields) {
+    const id = ++seq;
+    const w = getWorker();
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      w.postMessage({
+        id,
+        wrapperUrl: resolveUrl(assets?.wrapper ?? "wasm/wrapper.mjs" + version),
+        wasmUrl: resolveUrl(assets?.module ?? "wasm/kara_core.wasm" + version),
+        ...fields,
+      });
+    });
+  }
+  const resolveFonts = (fonts) => (fonts ?? []).map((font) => ({
+    url: resolveUrl(font.url),
+    index: font.index ?? 0,
+  }));
   return {
     stamp,
+    async warm(fonts) {
+      return request({ fonts: resolveFonts(fonts) });
+    },
     compileWindow({ sceneUrl, fonts, start, end, fps }) {
-      const id = ++seq;
-      const w = getWorker();
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        w.postMessage({
-          id,
-          wrapperUrl: resolveUrl(assets?.wrapper ?? "wasm/wrapper.mjs" + version),
-          wasmUrl: resolveUrl(assets?.module ?? "wasm/kara_core.wasm" + version),
-          sceneUrl: resolveUrl(sceneUrl),
-          fonts: (fonts ?? []).map((f) => ({
-            url: resolveUrl(f.url),
-            index: f.index ?? 0,
-          })),
-          start,
-          end,
-          fps,
-        });
+      return request({
+        sceneUrl: resolveUrl(sceneUrl),
+        fonts: resolveFonts(fonts),
+        start,
+        end,
+        fps,
       });
     },
     dispose() {

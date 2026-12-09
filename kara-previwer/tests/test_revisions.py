@@ -33,6 +33,7 @@ class RevisionTest(unittest.TestCase):
                 "template": "stars",
                 "hook": "original",
                 "config": "stars",
+                "portable": {"scene": "old.scene.json", "fonts": []},
                 "values": {"ink": "FF0000", "rate": 1},
             }
             session.publish(0, {**option, "template": "quiet", "directions": [option]})
@@ -48,16 +49,22 @@ class RevisionTest(unittest.TestCase):
                 }
             )
             edit = {"values": {"rate": 0.5}, "focus": ["rate"]}
-            with patch("kara_previwer.proposals.compiled", return_value="updated"):
+            portable = {"scene": "updated.scene.json", "fonts": []}
+            with (
+                patch("kara_previwer.proposals.compiled", return_value="updated"),
+                patch("kara_previwer.proposals.portable_bundle", return_value=portable) as bundle,
+            ):
                 result = revise(session, 1, token, edit)
+                self.assertEqual(bundle.call_args.args[2], {"rate": 0.5, "ink": "FFEEDD"})
                 self.assertEqual(result, revise(session, 1, token, edit))
             self.assertEqual(result["template"], "stars")
             self.assertEqual(result["values"], {"rate": 0.5, "ink": "FFEEDD"})
+            self.assertEqual(result["portable"], portable)
             self.assertNotIn("fallback", result["clip"])
             self.assertEqual(session.state()["version"], 2)
 
     def test_font_suggestions_do_not_restrict_template_values(self):
-        p = {"parameters": [{"name": name, "kind": "text"} for name in ("font", "ruby_font")],
+        p = {"parameters": [{"name": name, "kind": "text", "role": "font"} for name in ("font", "ruby_font")],
              "values": {"font": "Unlisted family", "ruby_font": "Unlisted alias"},
              "fonts": {"font": ["Author suggestion"]}}
         with patch("kara_templater.resolve_font", side_effect=AssertionError("unnecessary font lookup")):
@@ -68,6 +75,18 @@ class RevisionTest(unittest.TestCase):
     def test_save_requires_source(self):
         with self.assertRaisesRegex(ValueError, "模板源"):
             save_package(None, {}, {})
+
+    def test_save_package_preserves_only_declared_dependencies(self):
+        option = {"config": "recipe", "template": "stars", "version": 1, "faces": {"legacy": 1}}
+        config = {"script": "/tmp/template.py"}
+        with patch("kara_previwer.bundle.local_config", return_value=config):
+            _, metadata = save_package(None, option, {})
+            self.assertEqual(metadata["dependencies"], [])
+            self.assertNotIn("faces", metadata)
+
+            config["dependencies"] = ["kara-templater>=2.4", "example", "example"]
+            _, metadata = save_package(None, option, {})
+            self.assertEqual(metadata["dependencies"], ["kara-templater>=2.4", "example"])
 
     def test_push_and_poll_deliver_same_token(self):
         from kara_previwer.notify import bind, forward
@@ -118,13 +137,14 @@ def test_end_to_end_v2_wasm_http_preview_compilation(tmp_path):
     namioto_project.save(
         namioto_project.Project(
             audio="clip.wav",
-            lyrics=namioto_project.Lyrics(text="京[きょう]の夜[よる]"),
+            lyrics=namioto_project.Lyrics(text="京[きょう]の夜[よる] W"),
             notes=(
                 namioto_project.Note(0.5, 0.4, 60, 0),
                 namioto_project.Note(1.0, 0.4, 62, 0),
                 namioto_project.Note(1.5, 0.4, 64, 0),
                 namioto_project.Note(2.0, 0.4, 65, 0),
                 namioto_project.Note(2.5, 0.4, 67, 0),
+                namioto_project.Note(3.0, 0.4, 69, 0),
             ),
         ),
         saved_nto,
@@ -141,16 +161,19 @@ def test_end_to_end_v2_wasm_http_preview_compilation(tmp_path):
     template_script.write_text(
         """
 from kara_templater import Color, Scene, Track, WipeHighlight
+from kara_previwer.templates import body_size, font_family
 from namioto.params import Field
 
 def build(song, values):
     scene = Scene(width=720, height=720)
     scene.add(
         Track(
-            source=song.sources,
-            font="sans-serif",
+            source=song.lyric_sources,
+            id="lead",
+            font=values["font"],
             size=float(values["size"]),
             ruby_size=24.0,
+            spacing=float(values["letter_gap"]),
             highlight=WipeHighlight(color=Color.hex("#" + values["accent"])),
         )
     )
@@ -160,13 +183,14 @@ def register(registry):
     registry.add(
         id="v2-wasm",
         title="v2 Wasm Preview",
-        formats=("hook",),
-        semantic=True,
         parameters=(
-            Field("size", "int", 56, "字号", low=24, high=120),
+            body_size("size", 56, "字号"),
+            font_family("font", "DejaVu Sans"),
             Field("accent", "color", "38BDF8", "强调色"),
+            Field("letter_gap", "float", 0.0, "字距", low=0, high=40),
         ),
         build=build,
+        size_bindings={"size": {"lead": 1}},
     )
 """,
         encoding="utf-8",
@@ -229,9 +253,27 @@ def register(registry):
                 with urllib.request.urlopen(request) as response:
                     return json.load(response)
 
-            assert proposal["size_tracks"][0]["count"] > 0
+            from kara_previwer.bundle import local_config
+            from kara_previwer.compiler import load_recipe, load_review_document
+
+            config = local_config(session, proposal)
+            recipe = load_recipe(config["script"], config["template"])
+            document = load_review_document(config["project"], config.get("offset_ms", -100))
+            scene = recipe.build(document, recipe.resolve(proposal["values"]))
+            [track] = scene.layout().tracks
+            assert proposal["portable"]["size_hints"] == {"size": track.body_size_hint}
             assert post("scene", size=32)["scene"]
-            assert post("scene", size=125, **{"track.1.spacing": 20})["scene"]
+            spaced = post("scene", size=125, letter_gap=20)
+            with urllib.request.urlopen(base + spaced["scene"]) as response:
+                layout = json.load(response)["draws"][0]["track"]["layout"]
+            assert (layout["spacing"], layout["size"]) == (20, 125)
+            font = post("scene", font="DejaVu Sans Mono")
+            assert font["size_hints"]["size"] != track.body_size_hint
+            assert post("render", font="DejaVu Sans Mono")["size_hints"] == font["size_hints"]
+            assert post("scene")["size_hints"] == proposal["portable"]["size_hints"]
+            with pytest.raises(urllib.error.HTTPError) as caught:
+                post("scene", **{"track.1.spacing": 20})
+            assert caught.value.code == 400
             for invalid in [0, -1, 50.5]:
                 with pytest.raises(urllib.error.HTTPError) as caught:
                     post("scene", size=invalid)
@@ -255,7 +297,7 @@ def register(registry):
                     {
                         "version": 1,
                         "direction": 0,
-                        "values": {"size": 32, "accent": "F472B6"},
+                        "values": {**proposal["values"], "size": 32, "accent": "F472B6"},
                     }
                 ).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
@@ -297,6 +339,9 @@ const packed = prepared.compile({{ start: 0.0, end: 4.0, sourceFps: 60.0 }}, tru
 const {{ meta, frag, mask, data }} = unpackResources(packed);
 if (!meta.KARAMASK || !meta.KARADATA || !meta.time) {{
   throw new Error("Missing expected unpacked metadata: " + JSON.stringify(meta));
+}}
+if (!Number.isFinite(sceneInfo.size_hints.size)) {{
+  throw new Error("The edited scene did not return the bound body-size hint");
 }}
 if (!frag.includes("karaSceneAt") || mask.byteLength < 1 || data.length < 4) {{
   throw new Error("Invalid unpacked GPU resources");

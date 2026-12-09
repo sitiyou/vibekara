@@ -1,65 +1,36 @@
-"""Collect inexpensive text and region estimates for the review sliders."""
+"""Resolve track-local size suggestions in the template's parameter units."""
 
-import re
-from unicodedata import combining, east_asian_width
-
-
-def is_body_size(name, kind):
-    return kind in ("int", "float") and re.fullmatch(r"(track\.\d+\.)?size", name) is not None
+import math
 
 
 def size_names(parameters):
-    return [f["name"] for f in parameters if is_body_size(f["name"], f["kind"])]
+    return [field["name"] for field in parameters if field.get("role") == "body_size"]
 
 
-def text_width(text):
-    return sum(1 if east_asian_width(c) in ("F", "W") else 0.55 for c in text if not combining(c))
+def size_hints(scene, recipe, document, values):
+    from .templates import editor_role
 
-
-def size_tracks(payload):
-    from kara_templater import Document
-    from kara_templater.types import DEFAULT_LYRIC_SIZE
-
-    from .components import tracks
-
-    summary = []
-    for track in tracks(payload["draws"]):
-        layout = track["layout"]
-        options = layout.get("track", {})
-        source = track["source"]
-        lines = source.get("lines", []) if isinstance(source, dict) else []
-        ass = source.get("ass") if isinstance(source, dict) else source
-        if not lines and ass:
-            lines = []
-            styles = options.get("select", {}).get("style")
-            records = options.get("records")
-            for event in Document.parse(ass).events:
-                if event.kind != "dialogue" or (styles and event.style not in styles):
-                    continue
-                if records is not None and event.record_index not in records:
-                    continue
-                body_parts, readings = [], []
-                for chunk in re.split(r"\{[^}]*\}", event.text):
-                    base, _, reading = chunk.partition("|")
-                    if base != "#":
-                        body_parts.append(base.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " "))
-                    readings.append({"reading": reading})
-                lines.append({"text": "".join(body_parts), "units": [{"segments": readings}]})
-        width, height = payload["width"], payload["height"]
-        x, y, w, h = options.get("region", [0, 0, width, height])
-        extent = [min(width, x + w) - max(0, x), min(height, y + h) - max(0, y)]
-        if layout.get("vertical"):
-            extent.reverse()
-        body = ruby = count = 0
-        for line in lines:
-            text = line["text"]
-            body = max(body, text_width(text))
-            count = max(count, len(text))
-            readings = (seg.get("reading") or "" for unit in line.get("units", []) for seg in unit["segments"])
-            ruby = max(ruby, sum(text_width(reading) for reading in readings))
-        summary.append({
-            "extent": extent, "body": body, "ruby": ruby, "count": count,
-            "rows": options.get("rows", 2), "spacing": layout.get("spacing", 0),
-            "rubyPercent": 100 * layout["rubyStyle"]["size"] / layout.get("size", DEFAULT_LYRIC_SIZE) if "rubyStyle" in layout else 50,
-        })
-    return summary
+    bindings = recipe.size_bindings
+    if callable(bindings):
+        bindings = bindings(document, values)
+    if not bindings:
+        return {}
+    fields = {field.name for field in recipe.parameters if editor_role(field) == "body_size"}
+    tracks = {track.id: track.body_size_hint for track in scene.layout().tracks if track.id is not None}
+    result = {}
+    for field, binding in bindings.items():
+        if field not in fields:
+            raise ValueError(f"{recipe.id}: {field!r} is not a body-size field")
+        suggestions = []
+        for track, pixels_per_unit in binding.items():
+            if (type(pixels_per_unit) not in (int, float) or not math.isfinite(pixels_per_unit)
+                    or pixels_per_unit <= 0):
+                raise ValueError(f"{recipe.id}.{field}: scale for {track!r} must be finite and positive")
+            hint = tracks.get(track)
+            if hint is not None:
+                estimate = hint / pixels_per_unit
+                if math.isfinite(estimate) and estimate > 0:
+                    suggestions.append(estimate)
+        if suggestions:
+            result[field] = min(suggestions)
+    return result

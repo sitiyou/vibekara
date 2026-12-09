@@ -18,6 +18,32 @@ LOG = logging.getLogger(__name__)
 # Keep the existing file so Codex review bindings survive a service upgrade.
 BINDING = "codex-notifications.sqlite3"
 AGY_CONVERSATION = "ANTIGRAVITY_CONVERSATION_ID"
+LEGACY_COLUMNS = ("singleton", "thread", "home", "binary", "cursor")
+
+
+def _binding_columns(db):
+    return tuple(row[1] for row in db.execute("PRAGMA table_info(binding)"))
+
+
+def _upgrade_binding(db):
+    if _binding_columns(db) == LEGACY_COLUMNS:
+        db.execute(
+            "ALTER TABLE binding ADD COLUMN backend TEXT NOT NULL DEFAULT 'codex'"
+        )
+        db.execute("ALTER TABLE binding ADD COLUMN workdir TEXT")
+
+
+def upgrade_bindings(root):
+    """Upgrade saved Codex bindings before the dispatchers start."""
+    for marker in root.glob(f"*/{BINDING}"):
+        try:
+            with closing(sqlite3.connect(marker)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                _upgrade_binding(db)
+        except sqlite3.Error as error:
+            LOG.warning(
+                "Could not upgrade review binding %s: %s", marker.parent.name, error
+            )
 
 
 def bind(session):
@@ -51,12 +77,7 @@ def _bind(session, backend, thread, *, home=None, workdir=None):
                 cursor INTEGER, backend TEXT NOT NULL, workdir TEXT
             )"""
         )
-        columns = {row[1] for row in db.execute("PRAGMA table_info(binding)")}
-        if "backend" not in columns:
-            db.execute(
-                "ALTER TABLE binding ADD COLUMN backend TEXT NOT NULL DEFAULT 'codex'"
-            )
-            db.execute("ALTER TABLE binding ADD COLUMN workdir TEXT")
+        _upgrade_binding(db)
         prior = db.execute(
             "SELECT backend, thread, home, workdir FROM binding"
         ).fetchone()
@@ -173,17 +194,23 @@ def _queue_codex(binary, thread, home, session, event):
 
 
 def forward(session, backend="codex", stop=None):
-    with closing(sqlite3.connect(session.root / BINDING, timeout=1)) as db, db:
-        columns = {row[1] for row in db.execute("PRAGMA table_info(binding)")}
+    binding_uri = (session.root / BINDING).as_uri() + "?mode=rw"
+    with closing(sqlite3.connect(binding_uri, timeout=1, uri=True)) as db, db:
+        columns = _binding_columns(db)
         if not columns:
+            # The other process can have created the file but not committed the table.
             return
-        target = "backend,workdir" if "backend" in columns else "'codex',NULL"
+        if columns == LEGACY_COLUMNS:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                _upgrade_binding(db)
         binding = db.execute(
-            f"SELECT thread,home,binary,{target} FROM binding"
+            "SELECT thread,home,binary,workdir FROM binding WHERE backend=?",
+            (backend,),
         ).fetchone()
-        if binding is None or binding[3] != backend:
+        if binding is None:
             return
-        thread, home, binary, _, workdir = binding
+        thread, home, binary, workdir = binding
         db.execute("BEGIN IMMEDIATE")
         (cursor,) = db.execute("SELECT cursor FROM binding").fetchone()
         for event in session.events(cursor):

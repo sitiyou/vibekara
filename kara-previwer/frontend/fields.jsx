@@ -15,27 +15,18 @@ function rgb(color) {
   return ctx.fillStyle.slice(1).toUpperCase();
 }
 
-export function sizeSlider(field, tracks, values) {
-  const current = values[field.name];
-  const upper = [];
-  for (const [i, track] of (tracks ?? []).entries()) {
-    const prefix = `track.${i + 1}.`;
-    if (field.name !== "size" && field.name !== prefix + "size") continue;
-    const ratio = (values[prefix + "ruby_percent"] ?? values.ruby_percent ?? track.rubyPercent) / 100;
-    const spacing = values[prefix + "spacing"] ?? values.spacing ?? track.spacing;
-    const [along, across] = track.extent;
-    const available = along - spacing * Math.max(0, track.count - 1);
-    const alongLimit = available / Math.max(1, track.body, track.ruby * ratio);
-    const acrossLimit = across / (track.rows * (track.ruby ? 1 + ratio : 1));
-    upper.push(Math.floor(Math.min(alongLimit, acrossLimit)));
-  }
-  const estimate = Math.max(1, upper.length ? Math.min(...upper) : field.high ?? field.default);
-  const low = Math.min(current, Math.max(1, Math.floor(Math.min(estimate, field.default) / 2)));
-  const high = Math.max(current, low + 1, estimate);
-  return { ...field, low, high, suggested: true };
+export function sizeSlider(field, hint, current) {
+  const estimate = hint ?? (field.high > 0 ? field.high : field.default * 2);
+  const low = Math.min(current, field.low > 0 ? field.low
+    : Math.max(1, Math.floor(Math.min(estimate, field.default) / 2)));
+  const step = field.step || (field.kind === "int" ? 1 : 0.01);
+  const upper = low + Math.floor((estimate - low) / step) * step;
+  const high = Math.max(current, low + step, upper);
+  const suggestedMax = hint == null ? null : upper > 0 ? upper : Number(hint.toPrecision(3));
+  return { ...field, low, high, sizeControl: true, suggestedMax };
 }
 
-function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSize }) {
+function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSize, referenceSuffix }) {
   const input = useRef(null);
   const [draft, setDraft] = useState(null);
 
@@ -64,7 +55,7 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
         id={id}
         className="studio-range"
         type="range"
-        title={field.suggested ? `建议字号 ${field.low}–${field.high} px` : undefined}
+        title={field.suggestedMax == null ? undefined : `建议最大字号 ${field.suggestedMax}${field.suffix || ""}`}
         min={field.low}
         max={field.high}
         step={field.step || (field.kind === "int" ? 1 : 0.01)}
@@ -78,7 +69,7 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
           }
         }}
       />
-      {field.suggested ? <label className="size-number">
+      {field.sizeControl ? <label className="size-number">
         <input type="number" aria-label={field.caption + "数值"} key={shown} defaultValue={shown}
           step={field.kind === "int" ? 1 : "any"} min={field.kind === "int" ? 1 : 0}
           onInput={(e) => e.currentTarget.setCustomValidity("")}
@@ -92,11 +83,11 @@ function NumericRange({ id, field, value, change, onDraft, onCommit, referenceSi
               el.reportValidity();
               el.value = value;
             }
-          }} /> px
+          }} />{field.suffix}
       </label> : <output htmlFor={id}>
         {shown}
-        {field.suffix || (/^(track\.\d+\.)?size$/.test(field.name) ? " px" : "")}
-        {referenceSize != null && ` · ${Math.round((shown * referenceSize) / 100)} px`}
+        {field.suffix}
+        {referenceSize != null && ` · ${Math.round((shown * referenceSize) / 100)}${referenceSuffix}`}
       </output>}
     </>
   );
@@ -112,12 +103,13 @@ export function Field({
   onDraft,
   onCommit,
   referenceSize,
+  referenceSuffix,
   compact,
 }) {
   const id = "field-" + f.name;
   let control;
 
-  if (f.kind === "text" && (fonts || f.font)) {
+  if (f.kind === "text" && (f.role === "font" || fonts || f.font)) {
     control = <FontField id={id} field={f} value={value} change={change}
       suggestions={fonts ?? []} systemFonts={systemFonts} sample={sample} />;
   } else if (f.kind === "choice") {
@@ -223,6 +215,7 @@ export function Field({
         onDraft={onDraft}
         onCommit={onCommit}
         referenceSize={referenceSize}
+        referenceSuffix={referenceSuffix}
       />
     );
   } else {

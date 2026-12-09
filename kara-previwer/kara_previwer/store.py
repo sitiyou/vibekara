@@ -77,6 +77,11 @@ class Session:
             (kind, json.dumps(payload, ensure_ascii=False)),
         ).lastrowid
 
+    def latest_proposal(self):
+        with self.transaction(write=False) as db:
+            row = db.execute("SELECT proposal FROM revisions ORDER BY version DESC LIMIT 1").fetchone()
+            return json.loads(row[0]) if row else None
+
     def state(self, after=None):
         with self.transaction(write=False) as db:
             cursor = db.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]

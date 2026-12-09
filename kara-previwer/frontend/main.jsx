@@ -80,6 +80,11 @@ function frameAtTime(clip, seconds) {
     : nearest;
 }
 
+function publishedWindowStart(clip) {
+  const width = clip.segment_frames;
+  return width ? Math.floor((clip.entry_frame ?? 0) / width) * width : undefined;
+}
+
 function App() {
   const [state, setState] = useState(null);
   const [proposal, setProposal] = useState(null);
@@ -91,6 +96,7 @@ function App() {
       .catch((error) => setSystemFonts({ groups: {}, locales: {}, error: error.message }));
   }, []);
   const [rangeDrafts, setRangeDrafts] = useState({});
+  const [sizeHints, setSizeHints] = useState({});
   const [editTab, setEditTab] = useState("style");
   const [panelOpen, setPanelOpen] = useState(true);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -193,6 +199,10 @@ function App() {
     setValues(next.values);
   }
 
+  function applySizeHints(next = {}) {
+    setSizeHints((previous) => sameValues(previous, next) ? previous : next);
+  }
+
   function choose(revision, snapshot, index = 0) {
     const p = index
       ? { ...revision.directions[index - 1], version: revision.version }
@@ -204,6 +214,7 @@ function App() {
     setDirection(index);
     setProposal(p);
     setValues(selected.values ?? {});
+    applySizeHints(p.portable?.size_hints);
     setRangeDrafts({});
     setReady(false);
   }
@@ -405,16 +416,19 @@ function App() {
     };
   }, [proposal?.clip?.motion, proposal?.clip?.continuous]);
 
-  async function fetchPortableBundle(targetProposal, targetValues, extra = {}) {
-    const cacheKey = JSON.stringify([
+  function portableCacheKey(targetProposal, targetValues, extra) {
+    return JSON.stringify([
       targetProposal.version,
       direction,
       { ...targetValues, ...materialDefaults },
       extra.frame ?? null,
       extra.whole ?? false,
     ]);
+  }
+
+  async function fetchPortableBundle(targetProposal, targetValues, extra = {}) {
     if (
-      !extra.frame &&
+      (extra.frame === undefined || extra.frame === publishedWindowStart(targetProposal.clip)) &&
       !extra.whole &&
       targetProposal.portable &&
       sameValues(
@@ -423,11 +437,11 @@ function App() {
       )
     ) {
       return {
-        scene: targetProposal.portable.scene,
-        fonts: targetProposal.portable.fonts,
+        ...targetProposal.portable,
         hook: targetProposal.hook,
       };
     }
+    const cacheKey = portableCacheKey(targetProposal, targetValues, extra);
     if (!portableCache.current.has(cacheKey)) {
       const req = api("scene", {
         version: targetProposal.version,
@@ -463,6 +477,17 @@ function App() {
       typeof Worker !== "undefined" &&
       Boolean(proposal.config);
 
+    function warmPublishedCompiler() {
+      const view = presented.current;
+      if (
+        canUseWasm && (proposal.parameters?.length || clip.segment_frames) &&
+        proposal.portable && view?.hook === proposal.hook && !view.fallback &&
+        wasmCompiler.current?.stamp !== (proposal.compiler_stamp ?? "")
+      ) {
+        getWasmCompiler().warm(proposal.portable.fonts).catch(() => {});
+      }
+    }
+
     if (clip.segment_frames) {
       const media = audio.current;
       const previous = presented.current;
@@ -487,27 +512,42 @@ function App() {
       };
       const wasmCompileWindow = canUseWasm
         ? async ({ first, start, end, fps }) => {
-            const bundle = await fetchPortableBundle(proposal, snapValues, {
-              frame: first,
+            const publishedFirst = publishedWindowStart(proposal.clip);
+            if (!changed && first === publishedFirst) {
+              return { hook: proposal.hook, size_hints: proposal.portable?.size_hints };
+            }
+            const selection = { frame: first };
+            const compile = ({ scene, fonts }) => getWasmCompiler().compileWindow({
+              sceneUrl: scene, fonts, start, end, fps,
             });
+            // The published scene and fonts cover the whole song, while each
+            // window still needs its own server-issued Hook identity.
+            const published = !changed && proposal.portable;
+            const needsIdentity = first !== publishedFirst &&
+              !portableCache.current.has(portableCacheKey(proposal, snapValues, selection));
+            const [bundle, packed] = await Promise.all([
+              fetchPortableBundle(proposal, snapValues, selection),
+              published && needsIdentity ? compile(published) : undefined,
+            ]);
             if (seq !== latest.current)
               throw new DOMException("Preview selection changed", "AbortError");
+            if (packed && bundle.scene !== published.scene) {
+              throw new Error("窗口场景与发布场景不一致");
+            }
             const r = renderer.current;
             if (r?.has(bundle.hook)) {
               return {
                 hook: bundle.hook,
+                size_hints: bundle.size_hints,
                 cached: r.prepare(bundle.hook, clip.background, clip.motion)
                   .catch(() => undefined),
               };
             }
-            const packed = await getWasmCompiler().compileWindow({
-              sceneUrl: bundle.scene,
-              fonts: bundle.fonts,
-              start,
-              end,
-              fps,
-            });
-            return { hook: bundle.hook, packed };
+            return {
+              hook: bundle.hook,
+              size_hints: bundle.size_hints,
+              packed: packed ?? await compile(bundle),
+            };
           }
         : undefined;
 
@@ -544,10 +584,11 @@ function App() {
                     clip.motion,
                   );
                   if (!valid()) return;
-                  cached.current.set(geometryKey, bundle.hook);
-                  return { hook: bundle.hook, activate };
+                   const entry = { hook: bundle.hook, size_hints: bundle.size_hints };
+                   cached.current.set(geometryKey, entry);
+                   return { ...entry, activate };
                 }
-                const { hook } = await requestPreview(
+                 const entry = await requestPreview(
                   () =>
                     api("render", {
                       version: proposal.version,
@@ -561,24 +602,28 @@ function App() {
                 );
                 if (!valid()) return;
                 const activate = await renderer.current.prepare(
-                  hook,
+                   entry.hook,
                   clip.background,
                   clip.motion,
                 );
                 if (!valid()) return;
-                cached.current.set(geometryKey, hook);
-                return { hook, activate };
+                 cached.current.set(geometryKey, entry);
+                 return { ...entry, activate };
               }
             : undefined,
         canvas: canvas.current,
         fallback: fallback.current,
         renderer: () => (renderer.current ??= createRenderer(canvas.current)),
-        present: (view) => {
-          presented.current = view;
+         present: (view) => {
+           presented.current = view;
+           applySizeHints(view.size_hints);
           setNativeActive(!!view.fallback);
           setReady(true);
         },
-        redraw: () => draw(undefined, true),
+        redraw: () => {
+          draw(undefined, true);
+          warmPublishedCompiler();
+        },
         status: setStatus,
         reportError,
         active: () => latest.current === seq,
@@ -602,20 +647,22 @@ function App() {
         const publishedHook = sameValues(geometry, { ...proposal.values, ...materialDefaults })
           ? proposal.hook
           : null;
-        let hook = publishedHook || hit;
+        let entry = publishedHook
+          ? { hook: publishedHook, size_hints: proposal.portable?.size_hints }
+          : hit;
         let packed = null;
         let usedWasm = false;
         const rendererInst = (renderer.current ??= createRenderer(
           canvas.current,
         ));
-        if (canUseWasm && !publishedHook && (!hook || !rendererInst.has(hook))) {
+        if (canUseWasm && !publishedHook && (!entry || !rendererInst.has(entry.hook))) {
           try {
             const bundle = await requestPreview(
               () => fetchPortableBundle(proposal, snapValues),
               () => seq === latest.current,
             );
             if (seq !== latest.current) return;
-            hook = bundle.hook;
+            entry = { hook: bundle.hook, size_hints: bundle.size_hints };
             packed = await getWasmCompiler().compileWindow({
               sceneUrl: bundle.scene,
               fonts: bundle.fonts,
@@ -626,12 +673,12 @@ function App() {
             usedWasm = true;
           } catch {
             // Fall back transparently to server-side compilation below.
-            hook = hit;
+            entry = hit;
             packed = null;
           }
         }
-        if (!hook) {
-          ({ hook } = await requestPreview(
+        if (!entry) {
+          entry = await requestPreview(
             () =>
               api("render", {
                 version: proposal.version,
@@ -639,10 +686,11 @@ function App() {
                 ...snapshot,
               }),
             () => seq === latest.current,
-          ));
+          );
         }
-        cached.current.set(key, hook);
         if (seq !== latest.current) return;
+        const { hook, size_hints } = entry;
+        cached.current.set(key, entry);
         let native;
         try {
           const activate = packed
@@ -695,6 +743,7 @@ function App() {
           fallback: native?.video,
         };
         setNativeActive(!!native);
+        applySizeHints(size_hints);
         setReady(true);
         draw(undefined, true);
         setStatus(
@@ -702,6 +751,7 @@ function App() {
         );
         canvas.current.dataset.hook = hook;
         canvas.current.dataset.values = JSON.stringify(displayed.values);
+        warmPublishedCompiler();
         if (resume.current) {
           resume.current = false;
           audio.current.play().catch(() => {});
@@ -943,6 +993,7 @@ function App() {
 
   const percentOf = proposal?.percent_of ?? {};
   const sizeFields = new Set(Object.values(percentOf));
+  const parameters = proposal?.parameters ?? [];
 
   function renderField(f) {
     const reference = percentOf[f.name];
@@ -950,12 +1001,15 @@ function App() {
     return (
       <Field
         key={f.name}
-        field={proposal.size_fields?.includes(f.name) ? sizeSlider(f, proposal.size_tracks, values) : f}
+        field={f.role === "body_size"
+          ? sizeSlider(f, sizeHints[f.name], values[f.name])
+          : f}
         fonts={proposal.fonts?.[f.name]}
         systemFonts={systemFonts}
         sample={proposal.sample}
         value={values[f.name]}
         referenceSize={rangeDrafts[reference] ?? values[reference]}
+        referenceSuffix={parameters.find((field) => field.name === reference)?.suffix ?? ""}
         onDraft={
           sizeFields.has(f.name) || live
             ? (draft) => {
@@ -972,22 +1026,19 @@ function App() {
     );
   }
 
-  const typography = (proposal?.parameters ?? []).filter((f) =>
-    /^(track\.\d+\.)?(font|ruby_font|rubyFont|size|ruby_percent)$/.test(f.name),
+  const focus = proposal?.focus ?? (parameters.length <= 5 ? [] : parameters
+    .filter((f) => f.role === "body_size" || f.role === "font")
+    .map((f) => f.name));
+  const visibleFields = parameters.filter((field) =>
+    Object.entries(field.visible_when || {}).every(
+      ([key, allowed]) => allowed.includes(values[key]),
+    ),
   );
-  const focus = proposal?.focus ?? (proposal?.component_fields?.length
-    ? typography.map((f) => f.name)
-    : []);
-  const advanced = (proposal?.parameters ?? []).filter((f) => !focus.includes(f.name));
+  const advanced = visibleFields.filter((f) => !focus.includes(f.name));
   const groups = proposal?.groups || {};
   const grouped = new Set(Object.values(groups).flat());
 
-  function renderFields(fields) {
-    const list = fields.filter((field) =>
-      Object.entries(proposal?.visible_when?.[field.name] || {}).every(
-        ([key, allowed]) => allowed.includes(values[key]),
-      ),
-    );
+  function renderFields(list) {
     return (
       <div className="property-groups">
         {Object.entries(groups).map(([groupTitle, ids]) => {
@@ -1379,7 +1430,7 @@ function App() {
                   </div>
                 )}
                 {renderFields(
-                  (proposal?.parameters || []).filter(
+                   visibleFields.filter(
                     (f) => !focus?.length || focus.includes(f.name),
                   ),
                 )}

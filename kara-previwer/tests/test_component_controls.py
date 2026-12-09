@@ -1,158 +1,207 @@
-from copy import deepcopy
+import json
 
-from kara_previwer.components import inspect_components
+import pytest
+from kara_previwer.compiler import run
+from kara_previwer.proposals import decorate
+from kara_templater import Document
 
 
-def test_controls_follow_tracks_and_presets_without_changing_the_template_graph():
-    markers = [
-        {"id": "a", "preset": "start", "placement": "inline"},
-        {"id": "b", "preset": "start", "placement": "independent"},
-    ]
-    track = {
-        "source": {"lines": [{"cues": markers}]},
-        "layout": {
-            "size": 100,
-            "track": {
-                "transitions": {"morph": 0.3, "entry": "tracking_in"},
-                "cues": {
-                    "start": {
-                        "type": "wipe",
-                        "lineEdge": "above",
-                        "size": 70,
-                        "steps": 4,
-                        "direction": "top_to_bottom",
-                    }
-                },
-            },
-        },
-        "output": {"highlight": {"type": "wipe", "color": 123, "rubyColor": 456, "scanline": {}}},
-    }
-    payload = {"draws": [{"group": {"draws": [{"track": track}]}}, {"track": deepcopy(track)}]}
-    original = deepcopy(payload)
-    schema = inspect_components(payload, {}, {"size": 100})
-    defaults = {field.name: field.default for field in schema.fields}
-    cue = "track.1.cue.start."
-    assert defaults[cue + "step_duration_hint"] == 1.0
-    assert payload == original
-    assert defaults[cue + "placement"] == "mixed" and defaults[cue + "size"] == 70
-    assert "track.1.size" not in defaults
-    assert schema.visible_when[cue + "shape"] == {cue + "type": ["signal", "wipe"]}
-    inspect_components(
-        payload,
-        {
-            cue + "type": "text",
-            cue + "size": 85,
-            cue + "steps": 5,
-            cue + "step_duration_hint": 0.3,
-            cue + "placement": "below",
-            "track.1.highlight": "switch",
-            "track.1.morph": 0,
-        },
-        {"size": 100},
+def test_recipe_uses_stable_parameters_before_text_geometry_is_measured(tmp_path):
+    recipe = tmp_path / "recipe.py"
+    recipe.write_text('''
+from kara_previwer.templates import ReviewField, body_size, font_family
+from kara_templater import ChapterCue, Group, Rect, Scene, Track, WipeCue
+from namioto.params import Field
+
+def build(song, values):
+    cue = ChapterCue(WipeCue(steps=values["steps"])) if values["lamps"] else None
+    voice = Track(song, size=values["voice_em"], font=values["face"], chapter_cue=cue)
+    harmony = Track(song, size=18, region=Rect(0, 0, 300, 300), anchor="top")
+    group = Group((voice,))
+    return Scene().add(harmony, group) if values["reverse"] else Scene().add(group, harmony)
+
+def register(registry):
+    registry.add(id="stable", title="Stable controls", build=build, parameters=(
+        body_size("voice_em", 65.5),
+        font_family("face", "DejaVu Sans"),
+        Field("size", "int", 0, "Generic numeric parameter", low=0, high=5),
+        Field("font", "text", "text", "Generic text parameter"),
+        Field("reverse", "bool", False, "Swap painter order"),
+        Field("lamps", "bool", False, "Count-in"),
+        ReviewField("steps", "int", 3, "Count-in steps", low=1, high=6,
+                    visible_when={"lamps": (True,)}),
+    ))
+''', encoding="utf-8")
+    job = {"script": str(recipe), "template": "stable", "project": "lyrics.nto"}
+    song = Document()
+    schema = decorate(run({**job, "describe": True}, document=song))
+    assert schema["size_fields"] == ["voice_em"]
+    assert schema["fonts"] == {"face": []}
+    condition = next(field for field in schema["parameters"] if field["name"] == "steps")
+    assert condition["visible_when"] == {"lamps": (True,)}
+    assert set(schema["values"]) == {field["name"] for field in schema["parameters"]}
+
+    selected = run({**job, "describe": True, "inherited": {"voice_em": 100, "lamps": True, "retired": 0},
+                    "values": {"voice_em": 111.25}}, document=song)
+    assert selected["values"]["voice_em"] == 111.25
+    assert selected["values"]["lamps"] is True
+    assert "retired" not in selected["values"]
+    selected = run({**job, "describe": True, "inherited": {
+        "steps": 99, "voice_em": "obsolete", "lamps": True,
+    }}, document=song)
+    assert selected["values"]["steps"] == 3
+    assert selected["values"]["voice_em"] == 65.5
+    assert selected["values"]["lamps"] is True
+    assert selected["not_inherited"] == ["steps", "voice_em"]
+
+    for reverse in (False, True):
+        path = tmp_path / f"scene-{reverse}.json"
+        result = run({**job, "values": {"reverse": reverse, "voice_em": 111.25, "lamps": True, "steps": 4},
+                      "portable_output": str(path), "font_dir": str(tmp_path / "fonts")}, document=song)
+        draws = json.loads(path.read_text())["draws"]
+        main = draws[int(reverse)]["group"]["draws"][0]["track"]["layout"]
+        other = draws[int(not reverse)]["track"]["layout"]
+        assert main["size"] == result["values"]["voice_em"] == 111.25
+        assert main["track"]["chapterCue"]["preset"]["steps"] == 4
+        assert other["size"] == 18
+
+    for value in (0, -1, float("nan")):
+        with pytest.raises(ValueError, match="voice_em"):
+            run({**job, "describe": True, "values": {"voice_em": value}}, document=song)
+    with pytest.raises(ValueError, match="unknown parameters.*track.1.size"):
+        run({**job, "describe": True, "values": {"track.1.size": 72}}, document=song)
+
+
+def test_material_bound_parameter_can_require_a_scene_rebuild():
+    from kara_previwer.bundle import cache_values
+    from kara_previwer.compiler import material_fields
+    from kara_previwer.templates import Field, ReviewField
+    from kara_templater import MaterialClip, PaintInput, PathDraw, Scene, VectorPath
+
+    fields = (
+        Field("color_gain", "float", 0.8, "Color gain"),
+        ReviewField("scale", "float", 0.5, "Radius and paint scale", rebuild_scene=True),
     )
-    spec = track["layout"]["track"]
-    assert spec["cues"]["start"] == {
-        "type": "text",
-        "steps": 5,
-        "lineEdge": "below",
-        "step_duration_hint": 0.3,
-        "fontSize": 85,
+    defaults = {field.name: field.default for field in fields}
+    draw = PathDraw(VectorPath.circle(12), 0, 2, materials=(
+        MaterialClip("paint", arguments=(PaintInput("color_gain", 0.8), PaintInput("scale", 0.5))),
+    ))
+    fields_for_shader = material_fields(Scene().add(draw), fields, defaults)
+    assert fields_for_shader == ["color_gain"]
+    proposal = {"parameters": [], "material_fields": fields_for_shader, "values": defaults}
+    assert cache_values(proposal, {"color_gain": 0.9, "scale": 0.75}) == {
+        "color_gain": 0.8,
+        "scale": 0.75,
     }
-    assert all(m["placement"] == "independent" for m in markers)
-    assert spec["transitions"] == {"entry": "tracking_in"}
-    assert track["output"]["highlight"] == {"type": "switch", "color": 123, "rubyColor": 456}
-    assert payload["draws"][1] == original["draws"][1]
 
 
-def test_font_inputs_keep_arbitrary_names_and_scale_ruby_with_body():
-    track = {"layout": {"size": 100, "border": 4, "rubyStyle": {"size": 45, "border": 2}},
-             "font": {"family": "Original", "italic": True}, "output": {"color": 0x22446680}}
-    graph = {"draws": [{"track": track}]}
-    original = deepcopy(graph)
-    fields = {f.name: f for f in inspect_components(graph, {}).fields}
-    assert graph == original
-    assert fields["track.1.rubyFont"].default == ""
-    assert fields["track.1.font"].kind == "text"
-    inspect_components(graph, {"track.1.font": "Unlisted body", "track.1.rubyFont": "Unlisted ruby",
-                               "track.1.size": 120, "track.1.color": "FEDCBA"})
-    assert track["font"] == {"family": "Unlisted body", "italic": True}
-    assert track["rubyFont"] == "Unlisted ruby"
-    assert track["layout"]["rubyStyle"]["size"] == 54
-    assert track["output"]["color"] == 0xFEDCBA80
+def test_wire_rgb_and_fractional_reference_sizes_match_template_fields():
+    from kara_previwer.bundle import validate_values
+    from kara_previwer.templates import Field, parameter_value
+
+    field = Field("ink", "color", "#a0b1c2", "Ink")
+    value = parameter_value(field, field.default)
+    assert value == "a0b1c2"
+    validate_values({"parameters": [{"name": "ink", "kind": "color"}]}, {"ink": value})
+    for bad in ("abc", "abcdefff", 123456):
+        with pytest.raises(ValueError, match="six-digit RGB"):
+            parameter_value(field, bad)
+
+    assert decorate({
+        "parameters": [{"name": "base", "kind": "float"}, {"name": "scale", "kind": "int"}],
+        "percent_of": {"scale": "base"},
+    })["percent_of"] == {"scale": "base"}
 
 
-def test_size_suggestions_use_only_text_and_track_geometry():
-    from kara_previwer.font_sizes import size_tracks
-
-    track = {"layout": {"size": 40, "vertical": True, "track": {"region": [0, 0, 300, 640]}},
-             "source": {"lines": [{"text": "星a", "units": [{"segments": [{"reading": "ほし"}]}]}]}}
-    [summary] = size_tracks({"width": 720, "height": 720, "draws": [{"track": track}]})
-    assert summary["extent"] == [640, 300]
-    assert (summary["body"], summary["ruby"], summary["count"]) == (1.55, 2, 2)
+def body_size_hint(scene):
+    [track] = scene.layout().tracks
+    return track.body_size_hint
 
 
-def test_generated_body_size_preserves_finite_positive_values():
-    import pytest
+def test_size_suggestion_uses_shaped_width_for_same_character_count():
+    from kara_templater import Group, LyricSegment, LyricSource, LyricUnit, Rect, Scene, Track
 
-    graph = {"draws": [{"track": {"layout": {"size": 40}, "output": {}}}]}
-    fields = inspect_components(graph, {})
-    size = next(field for field in fields.fields if field.name == "track.1.size")
-    assert size.default == graph["draws"][0]["track"]["layout"]["size"] == 40
-    for bad in (0, -1, float("nan")):
-        with pytest.raises(ValueError):
-            inspect_components(graph, {"track.1.size": bad})
+    def hint(text):
+        units = (LyricUnit(0, len(text), (LyricSegment(1, 2),)),)
+        line = LyricSource("verse", 1, 2, text, units)
+        track = Track((line,), rows=1, region=Rect(0, 0, 440, 640), font="DejaVu Sans")
+        return body_size_hint(Scene(width=720, height=720).add(Group((track,))))
+
+    assert hint("WWWWWWWWWW") < hint("iiiiiiiiii")
 
 
-def test_ass_size_estimate_counts_karaoke_body_and_ruby():
-    from kara_previwer.font_sizes import size_tracks
-    from kara_templater import Document, Track
+def test_size_suggestion_uses_the_ass_ruby_and_allocated_rows():
+    from kara_templater import Rect, RowFit, Scene, SoloLine, Track
+
+    def scene(text, **options):
+        doc = Document.parse(
+            "[Script Info]\nPlayResX: 720\nPlayResY: 720\n[Events]\n"
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+            f"Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{text}"
+        )
+        return Scene(width=720, height=720).add(
+            Track(doc, region=Rect(0, 0, 720, 200), font="DejaVu Sans", row_reference="top", **options)
+        )
+
+    annotated = scene(r"{\k40}森|も{\k30}#|り")
+    plain = scene(r"{\k70}森")
+    [track] = annotated.layout().tracks
+    [line] = track.lines
+    assert body_size_hint(annotated) < body_size_hint(plain)
+    assert body_size_hint(annotated) == pytest.approx(line.em_size * (200 - 80 - 30) / (2 * line.bounds.height))
+    fitted = scene(r"{\k40}森|も{\k30}#|り", row_fit=RowFit(clearance=16))
+    assert body_size_hint(fitted) == pytest.approx(line.em_size * (200 - 80 - 16) / (2 * line.bounds.height))
+    fixed = scene(r"{\k40}森|も{\k30}#|り", row_step=65)
+    assert body_size_hint(fixed) == pytest.approx(line.em_size * (200 - 80 - 65) / line.bounds.height)
+    solo = scene(r"{\k40}森|も{\k30}#|り", line_placements={
+        line.id: SoloLine(region=Rect(0, 0, 720, 150))
+    })
+    assert body_size_hint(solo) == pytest.approx(line.em_size * (150 - 75) / line.bounds.height)
+
+
+def test_size_suggestion_uses_native_record_selection():
+    from kara_templater import Scene, SourceFilter, Track
 
     doc = Document.parse(
         "[Script Info]\nPlayResX: 720\nPlayResY: 720\n[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-        r"Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\k40}森|も{\k30}#|り"
+        r"Dialogue: 0,0:00:01.00,0:00:02.00,A,,0,0,0,,{\k100}WWWWWWWWWWWWWW" "\n"
+        r"Dialogue: 0,0:00:03.00,0:00:04.00,B,,0,0,0,,{\k100}日" "\n"
     )
-    [summary] = size_tracks({"width": 720, "height": 720, "draws": [{"track": Track(source=doc).to_portable()}]})
-    assert (summary["body"], summary["ruby"], summary["count"]) == (1, 2, 1)
+
+    def hint(*styles):
+        return body_size_hint(Scene(width=720, height=720).add(
+            Track(doc, rows=1, select=SourceFilter(styles=styles), font="DejaVu Sans")
+        ))
+
+    assert hint("A", "B") == pytest.approx(hint("A"))
+    assert hint("A") < hint("B")
+    assert hint("missing") is None
 
 
-def test_ass_size_estimate_uses_native_record_ids_and_style_selection():
-    from kara_previwer.font_sizes import size_tracks
-    from kara_templater import Document, SourceFilter, Track
+def test_size_bindings_use_selected_tracks_and_convert_before_combining():
+    from kara_previwer.font_sizes import size_hints
+    from kara_previwer.templates import Registry, body_size
+    from kara_templater import LyricSegment, LyricSource, LyricUnit, Rect, Scene, Track
 
-    text = """[Script Info]
-PlayResX: 720
-PlayResY: 720
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:01.00,0:00:02.00,A,,0,0,0,,{\\k100}日
-Dialogue: 0,0:00:03.00,0:00:04.00,B,,0,0,0,,{\\k100}日本語
-"""
-    doc = Document.parse(text)
-    track = Track(source=doc, select=SourceFilter(styles=("B",))).to_portable()
-    track["layout"]["track"]["records"] = [doc.events[1].record_index]
-    [summary] = size_tracks({"width": 720, "height": 720, "draws": [{"track": track}]})
-    assert summary["count"] == 3
-    track["layout"]["track"]["records"] = [doc.events[0].record_index]
-    [empty] = size_tracks({"width": 720, "height": 720, "draws": [{"track": track}]})
-    assert empty["count"] == 0
-
-
-def test_review_round_trip_keeps_authored_phase_and_only_changes_selected_outline():
-    import json
-
-    phase = {"cycle": [{"type": "slide", "offset": [0, .5], "curve": "smooth"}]}
-    output = {"effects": [{"binding": "edge", "span": {"line": "verse", "phrase": "AB", "occurrence": 2},
-                           "mode": "replace", "sungOutline": 0xFFFFFF80}]}
-    track = {"layout": {"track": {"transitions": {"entryByLine": {"verse": phase}}}}, "output": output}
-    graph = {"draws": [{"track": track}]}
-    saved = json.dumps(graph)
-    fields = inspect_components(graph, {})
-    assert json.dumps(graph) == saved
-    keys = {f.name: f.default for f in fields.fields}
-    assert keys["track.1.entryByLine.verse"] == "recipe"
-    reopened = json.loads(saved)
-    inspect_components(reopened, {"track.1.effects.1.edge.sungOutline": "FEDCAB"})
-    expected = json.loads(saved)
-    expected["draws"][0]["track"]["output"]["effects"][0]["sungOutline"] = 0xFEDCAB80
-    assert reopened == expected
+    text = "wide lyrics"
+    line = LyricSource("verse", 1, 2, text, (LyricUnit(0, len(text), (LyricSegment(1, 2),)),))
+    scene = Scene(width=1280, height=720).add(
+        Track((line,), id="lead", rows=1, region=Rect(0, 350, 800, 360), font="DejaVu Sans"),
+        Track((line,), id="harmony", rows=1, region=Rect(0, 0, 200, 300), font="DejaVu Sans"),
+    )
+    lead, harmony = (track.body_size_hint for track in scene.layout().tracks)
+    assert harmony < lead
+    registry = Registry()
+    registry.add(
+        id="recipe", title="Size bindings", build=lambda *_: scene,
+        parameters=tuple(body_size(name, 72) for name in ("main", "shared", "unbound")),
+        size_bindings={
+            "main": {"lead": 2 / 3, "optional": 1},
+            "shared": {"lead": 1, "harmony": harmony / (2 * lead)},
+        },
+    )
+    assert size_hints(scene, registry.get("recipe"), None, {}) == pytest.approx({
+        "main": lead * 1.5,
+        "shared": lead,
+    })

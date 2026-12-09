@@ -1,4 +1,4 @@
-import { materialValues, nativeFrame, sameValues } from "./renderer";
+import { materialValues, nativeFrame, sameValues } from "./renderer.js";
 
 // A scheduler is scoped to one revision and one set of structural values.
 export function segmentPlayer({
@@ -70,9 +70,8 @@ export function segmentPlayer({
     const promise = (async () => {
       const result = await requestHook(first, prefetch);
       if (!valid() || whole) return;
-      if (!prefetch && first === wanted) prefetchNext(first);
-      const { hook, packed, cached } = result;
-      if (cached) return { hook, activate: await cached };
+      const { hook, packed, cached, size_hints } = result;
+      if (cached) return { hook, size_hints, activate: await cached };
       let activate;
       try {
         const r = renderer();
@@ -81,7 +80,7 @@ export function segmentPlayer({
           : await r.prepare(hook, clip.background, clip.motion);
       } catch {}
       if (!valid()) return;
-      return { activate, hook };
+      return { activate, hook, size_hints };
     })();
     entries.set(first, promise);
     promise.catch(() => entries.delete(first));
@@ -110,6 +109,7 @@ export function segmentPlayer({
     present({
       clip,
       hook: entry.hook,
+      size_hints: entry.size_hints,
       version: proposal.version,
       direction,
       ...displayed,
