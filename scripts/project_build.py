@@ -6,6 +6,7 @@ import json
 import math
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,10 +21,11 @@ else:
     from init_project import version_slug
 
 ROOT = Path(__file__).resolve().parents[1]
+CACHE_DIR = Path("build/cache")
 EXPORT = ROOT / "skills/vibekara-export/assets"
 sys.path.insert(0, str(ROOT / "kara-previwer"))
 
-from kara_previwer import delivery, templates, timing
+from kara_previwer import delivery, timing
 
 VERSION_FIELDS = {
     "offset_ms", "fps", "width", "height", "template", "script", "parameters",
@@ -215,7 +217,7 @@ class Project:
         if not self.local.is_dir():
             raise ValueError(f"version directory does not exist: {self.local}")
         self.scopes = (self.local, self.root) if version else (self.root,)
-        self.build = self.root / "build" / scope
+        self.cache = self.root / CACHE_DIR / scope
         self.dist = self.root / "dist" / scope
         self.version_file = self.local / "version.json" if version else None
         self.config = load_version(self.version_file) if self.version_file else {}
@@ -292,6 +294,8 @@ class Project:
         }
 
     def build_scene(self):
+        from kara_previwer import templates
+
         script = self.scene_script()
         registry = templates.load_templates([script])
         name = self.config.get("template") or self.accepted_config.get("template")
@@ -318,7 +322,7 @@ class Project:
         if not shared and self.version_file and self.version_file.is_file():
             inputs.append(self.version_file)
         key = "dist" if shared else self.version or "main"
-        stamp = self.root / "build/.stamps" / f"{key}.{target}.json"
+        stamp = self.root / CACHE_DIR / ".stamps" / f"{key}.{target}.json"
 
         def input_stamps():
             return [self.file_stamp(path) for path in sorted(set(inputs))]
@@ -366,7 +370,7 @@ class Project:
             else:
                 self.build_scene().export(output)
 
-        return self.produce("hook", self.build / "lyrics.hook", inputs,
+        return self.produce("hook", self.cache / "lyrics.hook", inputs,
                             {**self.scene_parameters(), "snapshot": rebuild}, build)
 
     def pitch(self, lyrics=None):
@@ -380,7 +384,7 @@ class Project:
                 check=True,
             )
 
-        return self.produce("pitch", self.build / "lyrics-with-pitch.hook", [program, self.song, lyrics],
+        return self.produce("pitch", self.cache / "lyrics-with-pitch.hook", [program, self.song, lyrics],
                             {"fps": self.fps, "offset_ms": self.offset_ms, "channel": self.channel}, build)
 
     def canvas_filter(self, width, height):
@@ -440,7 +444,7 @@ class Project:
         background = self.background()
         inputs = self.scene_inputs() + ([background] if background is not None else [])
         label = str(time)
-        destination = self.build / "samples" / f"sample-{label}.png"
+        destination = self.cache / "samples" / f"sample-{label}.png"
 
         def build(output):
             with staged_file(destination.with_suffix(".hook")) as hook:
@@ -473,7 +477,7 @@ class Project:
                         "-g", str(gop), "-bf", "0", "-c:a", "aac", "-b:a", "192k",
                         "-movflags", "+faststart", "-shortest", str(output)])
 
-        return self.produce("review-video", self.build / "review/review-seek.mp4", [clean, audio],
+        return self.produce("review-video", self.cache / "review/review-seek.mp4", [clean, audio],
                             {"fps": self.fps, "width": width, "height": height, "gop": gop}, build)
 
     def verify(self):
@@ -548,13 +552,30 @@ class Project:
         return self.verify()
 
 
-def clean(root, all_outputs):
-    for name in ("build", "dist") if all_outputs else ("build",):
-        path = root / name
-        if path.is_symlink():
-            path.unlink()
-        elif path.exists():
+def clean(root, all_outputs, *, dry_run=False):
+    if not root.is_dir():
+        raise ValueError(f"project directory does not exist: {root}")
+    targets = []
+    for relative in (CACHE_DIR, Path("dist")) if all_outputs else (CACHE_DIR,):
+        path = root
+        for part in relative.parts:
+            path /= part
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                break
+            if not stat.S_ISDIR(info.st_mode) or path.is_junction():
+                raise ValueError(f"cleanup path must be a local directory: {path}")
+        else:
+            targets.append(path)
+    for path in targets:
+        if dry_run:
+            print(f"Would remove: {path}")
+        else:
             shutil.rmtree(path)
+            print(f"Removed: {path}")
+    if not targets:
+        print("Nothing to clean.")
 
 
 def force_flag(value):
@@ -609,6 +630,7 @@ def main(argv=None):
             command.add_argument("--time", "--t", type=sample_time, default=12.0)
         elif name == "clean":
             command.add_argument("--all", action="store_true")
+            command.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     root = getattr(args, "project", Path(".")).expanduser().resolve()
     version = getattr(args, "version", "")
@@ -619,7 +641,7 @@ def main(argv=None):
             if not (root / "versions" / version).is_dir():
                 raise ValueError(f"version directory does not exist: {root / 'versions' / version}")
         if args.command == "clean":
-            clean(root, args.all)
+            clean(root, args.all, dry_run=args.dry_run)
             return 0
         options = {name: getattr(args, name) for name in ("fps", "offset_ms", "encoder", "vaapi_device", "channel")
                    if hasattr(args, name)}

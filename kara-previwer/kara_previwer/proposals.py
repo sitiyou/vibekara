@@ -144,7 +144,8 @@ def revise(session, base, token, patch, directory=Path(".")):
     if values != option["values"]:
         result["clip"] = media_clock(option["clip"])
         if "portable" in option:
-            result["portable"] = portable_bundle(session, result, values)
+            hints = portable_bundle(session, result, values).get("size_hints", {})
+            result["portable"] = {"size_hints": hints}
     result["not_inherited"] = dropped
     if alternatives:
         result["directions"] = []

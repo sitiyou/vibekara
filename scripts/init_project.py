@@ -58,12 +58,19 @@ default:
         ("checksums", "checksums"),
         ("all", f"all {timing} {encode}"),
         ("all-versions", f"all-versions {timing} {encode}"),
-        ("clean", "clean"),
-        ("clean-all", "clean --all"),
     )
-    return header + "".join(
+    builds = "".join(
         f"\n{recipe}:\n    {command} {arguments} {common}\n" for recipe, arguments in recipes
     )
+    cleanup = "".join(
+        f"\n{recipe}:\n    {command} {arguments}\n"
+        for recipe, arguments in (
+            ("clean", "clean"),
+            ("clean-preview", "clean --dry-run"),
+            ("clean-all", "clean --all"),
+        )
+    )
+    return header + builds + cleanup
 
 
 def initialize(project: Path, version: str | None, fps: str, offset_ms: int,
@@ -80,7 +87,7 @@ def initialize(project: Path, version: str | None, fps: str, offset_ms: int,
     project = project.expanduser().resolve()
     project.mkdir(parents=True, exist_ok=True)
     created, skipped = [], []
-    directories = ["media", "build", "dist"]
+    directories = ["media"]
     production = f"# {project.name}\n\n" + "\n".join(
         f"## {section}\n" for section in ("制作范围", "素材", "打轴", "评审", "交付")
     )

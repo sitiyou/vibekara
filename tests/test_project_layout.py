@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from scripts import init_project, project_build
+from kara_previwer import templates
 
 
 class ProjectLayoutTests(unittest.TestCase):
@@ -59,10 +60,10 @@ class ProjectLayoutTests(unittest.TestCase):
         recipe = Mock()
         recipe.build.return_value = scene
         recipe.resolve.side_effect = dict
-        registry = project_build.templates.Registry()
+        registry = templates.Registry()
         registry.templates[recipe_name] = recipe
         load_templates = self.enterContext(
-            patch.object(project_build.templates, "load_templates", return_value=registry)
+            patch.object(templates, "load_templates", return_value=registry)
         )
         load_nto = self.enterContext(patch.object(project_build.timing, "load_nto"))
         return scene, recipe, load_templates, load_nto
@@ -75,7 +76,7 @@ class ProjectLayoutTests(unittest.TestCase):
 
     def test_initialization_idempotence_and_justfile(self):
         first = self.init("--fps", "30000/1001", "--offset-ms", "-135")
-        expected = {"media", "build", "dist", "justfile", "production.md"}
+        expected = {"media", "justfile", "production.md"}
         self.assertEqual(first, {"project": str(self.root), "created": first["created"], "skipped": []})
         self.assertEqual(set(first["created"]), expected)
         self.assertEqual({path.name for path in self.root.iterdir()}, expected)
@@ -95,10 +96,11 @@ class ProjectLayoutTests(unittest.TestCase):
         ):
             self.assertIn(fragment, just)
         for recipe in ("hook", "vocal", "offvocal", "visualizer", "review-video", "verify",
-                       "checksums", "all", "all-versions", "clean", "clean-all"):
+                       "checksums", "all", "all-versions", "clean", "clean-preview", "clean-all"):
             with self.subTest(recipe=recipe):
                 self.assertIn(f'\n{recipe}:\n    {{{{invoke}}}}"{{{{python}}}}" "{{{{builder}}}}"', just)
-        self.assertEqual(just.count('--version "{{version}}" --force-flag "{{force}}"'), 13)
+        self.assertEqual(just.count('--version "{{version}}" --force-flag "{{force}}"'), 11)
+        self.assertIn('clean-preview:\n    {{invoke}}"{{python}}" "{{builder}}" clean --dry-run', just)
         self.assertNotIn(self.root.name, just)
         self.write("production.md", "notes already made")
         self.write("justfile", "local recipes")
@@ -177,7 +179,7 @@ class ProjectLayoutTests(unittest.TestCase):
         self.assertEqual(project.audio("audio"), alternate)
         self.assertEqual(project.audio("offvocal").resolve(), offvocal)
         self.assertEqual(project.channel, 3)
-        self.assertEqual(project.build, self.root / "build/versions/mix")
+        self.assertEqual(project.cache, self.root / "build/cache/versions/mix")
         self.assertEqual(project.dist, self.root / "dist/versions/mix")
         self.assertEqual(project.local, local)
         alternate.unlink()
@@ -243,8 +245,8 @@ class ProjectLayoutTests(unittest.TestCase):
     def test_direct_build_and_stamp_rebuild_on_changes_and_force(self):
         song = self.write("song.nto", "timing")
         scene, _, load_templates, load_nto = self.mock_scene(recipe_name="basic")
-        output = self.root / "build/lyrics.hook"
-        stamp = self.root / "build/.stamps/main.hook.json"
+        output = self.root / "build/cache/lyrics.hook"
+        stamp = self.root / "build/cache/.stamps/main.hook.json"
         for flags in ([], ["--version", "", "--force-flag", "off"]):
             self.assertEqual(self.cli("hook", *flags), 0)
         self.assertEqual(scene.export.call_count, 1)
@@ -253,7 +255,7 @@ class ProjectLayoutTests(unittest.TestCase):
         load_nto.assert_called_with(song, offset_ms=-100, width=1920, height=1080)
         receipt = json.loads(stamp.read_text())
         self.assertIn(["song.nto", song.stat().st_size, song.stat().st_mtime_ns], receipt["inputs"])
-        self.assertEqual(receipt["output"], ["build/lyrics.hook", output.stat().st_size, output.stat().st_mtime_ns])
+        self.assertEqual(receipt["output"], ["build/cache/lyrics.hook", output.stat().st_size, output.stat().st_mtime_ns])
         self.write("song.nto", "a different input")
         self.assertEqual(self.cli("hook"), 0)
         self.assertEqual(scene.export.call_count, 2)
@@ -275,8 +277,8 @@ class ProjectLayoutTests(unittest.TestCase):
         self.write("song.nto")
         scene, _, _, _ = self.mock_scene(recipe_name="basic")
         project = project_build.Project(self.root, force=True)
-        stamp = self.root / "build/.stamps/main.hook.json"
-        output = self.root / "build/lyrics.hook"
+        stamp = self.root / "build/cache/.stamps/main.hook.json"
+        output = self.root / "build/cache/lyrics.hook"
 
         def fail(staged):
             self.assertEqual(staged.parent, output.parent)
@@ -303,7 +305,7 @@ class ProjectLayoutTests(unittest.TestCase):
     def test_render_video_and_still_encoder_commands(self):
         audio = self.write("media/origin.flac")
         cover = self.write("media/cover.jpg")
-        hook = self.write("build/lyrics.hook")
+        hook = self.write("build/cache/lyrics.hook")
         ffmpeg = self.mock_ffmpeg()
         with patch.object(project_build.Project, "hook", return_value=hook) as build_hook:
             for encoder, codec, options, pixel_format in (
@@ -352,7 +354,7 @@ class ProjectLayoutTests(unittest.TestCase):
 
     def test_pitch_uses_hook_and_passes_timing_and_channel(self):
         self.write("song.nto")
-        hook = self.write("build/lyrics.hook")
+        hook = self.write("build/cache/lyrics.hook")
 
         def run(args, *, check):
             self.assertTrue(check)
@@ -371,7 +373,7 @@ class ProjectLayoutTests(unittest.TestCase):
             self.assertEqual(command[2:4], [str(self.root / "song.nto"), str(hook)])
             self.assertEqual(command[-6:], ["--fps", "24", "--offset-ms", "12", "--channel", "5"])
             self.assertFalse(Path(command[command.index("--out") + 1]).exists())
-            self.assertEqual((self.root / "build/lyrics-with-pitch.hook").read_text(), "combined")
+            self.assertEqual((self.root / "build/cache/lyrics-with-pitch.hook").read_text(), "combined")
             self.assertEqual(self.cli("pitch", "--channel", "6"), 0)
             self.assertEqual(midi.call_count, 2)
             self.assertEqual(self.cli("pitch", "--channel", "--version", "--force-flag"), 0)
@@ -420,7 +422,7 @@ class ProjectLayoutTests(unittest.TestCase):
         self.assertIn("format=rgb24", args[args.index("-vf") + 1])
         self.assertEqual(args[args.index("-frames:v") + 1], "1")
         sample = project.sample(12.1)
-        self.assertEqual(sample, self.root / "build/samples/sample-12.1.png")
+        self.assertEqual(sample, self.root / "build/cache/samples/sample-12.1.png")
         self.assertEqual(list(sample.parent.iterdir()), [sample])
         ffmpeg.assert_called_once()
         video = self.write("media/clean.mp4")
@@ -428,7 +430,7 @@ class ProjectLayoutTests(unittest.TestCase):
         args = ffmpeg.call_args.args[0]
         self.assertEqual(args[args.index("-ss"):][:4], ["-ss", "12.1", "-i", str(video)])
         self.assertNotIn("-loop", args)
-        self.assertEqual(project.review_video(), self.root / "build/review/review-seek.mp4")
+        self.assertEqual(project.review_video(), self.root / "build/cache/review/review-seek.mp4")
         args = ffmpeg.call_args.args[0]
         self.assertIn(str(video), args)
         self.assertIn(str(audio), args)
@@ -477,9 +479,10 @@ class ProjectLayoutTests(unittest.TestCase):
         self.version("alt")
         keep = [self.write(name) for name in ("media/clean.mp4", "approved/recipe.py", "publish/parts.json",
                                               "scripts/custom.py", "song.nto", "template.py",
-                                              "versions/alt/media/origin.wav")]
+                                              "versions/alt/media/origin.wav", "records/song.pre-audit.nto",
+                                              "build/analysis/legacy-report.md", "work/legacy-background.mp4")]
         keep.extend([self.root / "justfile", self.root / "production.md"])
-        self.write("build/versions/alt/lyrics.hook")
+        cached = self.write("build/cache/versions/alt/lyrics.hook")
         files = ["on-vocal.mp4", "versions/alt/off-vocal.mp4", "versions/alt/on-vocal.mp4"]
         for file in reversed(files):
             self.write("dist/" + file, file)
@@ -492,12 +495,38 @@ class ProjectLayoutTests(unittest.TestCase):
         (self.root / "dist" / files[1]).unlink()
         self.assertEqual(self.cli("checksums"), 0)
         self.assertNotIn(files[1], sums.read_text())
+        self.stdout.truncate(0)
+        self.stdout.seek(0)
+        self.assertEqual(self.cli("clean", "--dry-run"), 0)
+        self.assertEqual(self.stdout.getvalue(), f"Would remove: {self.root / 'build/cache'}\n")
+        self.assertTrue(cached.is_file())
         self.assertEqual(self.cli("clean"), 0)
-        self.assertFalse((self.root / "build").exists())
+        self.assertFalse((self.root / "build/cache").exists())
+        self.assertEqual(self.cli("clean"), 0)
+        self.assertIn("Nothing to clean.", self.stdout.getvalue())
         self.assertTrue(sums.is_file())
         self.assertEqual(self.cli("clean", "--all"), 0)
         self.assertFalse((self.root / "dist").exists())
         self.assertTrue(all(path.is_file() for path in keep))
+
+    def test_clean_does_not_follow_linked_build_or_cache_root(self):
+        keep = self.write("media/cache/origin.wav")
+        build = self.root / "build"
+        try:
+            build.symlink_to(keep.parent.parent, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"cannot create symlinks: {error}")
+        with self.assertRaises(SystemExit) as error:
+            self.cli("clean")
+        self.assertEqual(error.exception.code, 1)
+        self.assertTrue(keep.is_file())
+        build.unlink()
+        build.mkdir()
+        (build / "cache").symlink_to(keep.parent, target_is_directory=True)
+        with self.assertRaises(SystemExit) as error:
+            self.cli("clean")
+        self.assertEqual(error.exception.code, 1)
+        self.assertTrue(keep.is_file())
 
     def test_all_versions_builds_main_then_sorted_versions_and_checksums_once(self):
         self.version("z")

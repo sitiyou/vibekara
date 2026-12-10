@@ -132,9 +132,10 @@ class DeliveryTest(unittest.TestCase):
             subtitle = TextDraw("Caption", 1, 2, Vec2(20, 20), font="monospace")
 
             portable, faces = Scene().add(title, subtitle).export_portable()
-            (assets / "scene.json").write_text(json.dumps(portable))
-            bundle = {"scene": "assets/scene.json", "fonts": [
-                {"url": _store_font_bytes(assets, f.data), "index": f.index} for f in faces
+            session.cache.mkdir(parents=True)
+            (session.cache / "scene.json").write_text(json.dumps(portable))
+            bundle = {"scene": "cache/scene.json", "fonts": [
+                {"url": _store_font_bytes(session.cache, f.data), "index": f.index} for f in faces
             ]}
             proposal = {"config": "config", "portable": bundle, "compiler_stamp": "reviewed-build"}
             item = {"token": "test", "version": 1, "values": {}}

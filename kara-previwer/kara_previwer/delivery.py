@@ -39,20 +39,21 @@ def reviewed_fonts(session, proposal, values):
     if not proposal.get("portable"):
         return None
     bundle = portable_bundle(session, proposal, values)
-    scene = json.loads((session.root / bundle["scene"]).read_text(encoding="utf-8"))
+    scene = json.loads(session.asset_path(bundle["scene"]).read_text(encoding="utf-8"))
     stacks = {}
     for key, layer in font_layers(scene):
         indices = {name: layer[name] for name in ("fonts", "rubyFonts") if name in layer}
         if stacks.setdefault(key, indices) != indices:
             raise ValueError("One font request was rendered with conflicting font stacks")
     return {"stacks": stacks, "fonts": [
-        {"path": str(session.root / face["url"]), "index": face["index"]}
+        {"path": str(session.asset_path(face["url"])), "index": face["index"]}
         for face in bundle["fonts"]
     ]}
 
 
 def snapshot(session, proposal, item, fps, destination):
     config = local_config(session, proposal)
+    config.pop("wasm_dir", None)
     manifest = {
         "session": session.root.name,
         "token": item["token"],

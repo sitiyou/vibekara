@@ -1,16 +1,16 @@
 # 歌曲项目布局规范
 
-本规范适用于新建的 vibekara 歌曲工程。已有旧工程继续原地续作，无需强行迁移目录结构。
+本规范适用于新建的 vibekara 歌曲工程。已有工程继续原地续作，新生成的中间产物采用下面的路径。
 
 核心原则：
 
-- **按生命周期分层**：权威素材与无字底片（`media/`）、自定义脚本（`scripts/`）、评审采用快照（`approved/`）、投稿档案（`publish/`）长期保留；可再生的中间产物与调试缓存集中在 `build/`，可随时通过 `just clean` 清空。
+- **按生命周期分层**：素材与无字底片（`media/`）、自定义脚本（`scripts/`）、评审采用快照（`approved/`）、制作档案（`records/`）、投稿档案（`publish/`）和验收后的交付文件（`dist/`）长期保留。可从工程重建的中间产物集中在 `build/cache/`，用 `just clean` 清空。
 - **内部文件名不含歌名**：歌名由顶层歌曲目录名承担，工程内部一律使用固定语义名（`song.nto`、`media/origin.wav`、`dist/on-vocal.mp4` 等）。
 - **单份全平台 `justfile`**：`justfile` 作为薄入口，不写平台专用 shell 分支；跨平台编码器选择、原子写入和轻量增量构建统一交给 [`scripts/project_build.py`](../scripts/project_build.py)。
 
 ## 标准目录结构
 
-新建工程时运行 [`scripts/init_project.py`](../scripts/init_project.py) 初始化基础目录、`justfile` 和 `production.md`。未用到的可选目录按需创建，不预建空目录。
+新建工程时运行 [`scripts/init_project.py`](../scripts/init_project.py) 初始化 `media/`、`justfile` 和 `production.md`。其余目录按需创建。
 
 ```text
 <歌名目录>/
@@ -30,15 +30,17 @@
 │
 ├── scripts/                 # 本曲自定义构建脚本（可选，如底片剪辑、轴转移，clean 不删）
 ├── approved/                # 当前有效的评审采用快照（snapshot.py 产出，clean 不删）
+├── records/                 # 可选，留存打轴备份、人工审计报告和需要回看的验收证据
 ├── publish/                 # 投稿档案（可选：cover.png、description.txt、published.json、parts.json，clean 不删）
 │
-├── build/                   # 可再生中间产物与调试缓存（just clean 安全清空）
-│   ├── .stamps/             # 轻量增量构建指纹
-│   ├── lyrics.hook
-│   ├── lyrics-with-pitch.hook
-│   ├── review/              # 评审 manifest、review-seek.mp4 等评审辅助文件
-│   ├── samples/             # 指定时间样张、验收抽帧图
-│   └── analysis/            # 对齐报告、扒谱与预检临时文件
+├── build/
+│   └── cache/               # 可再生中间产物（just clean 的清理范围）
+│       ├── .stamps/         # 轻量增量构建指纹
+│       ├── lyrics.hook
+│       ├── lyrics-with-pitch.hook
+│       ├── review/          # 可重建的评审视频、试编和预检文件
+│       ├── samples/         # 指定时间样张、临时验收抽帧
+│       └── analysis/        # 可重跑的对齐、扒谱与预检结果
 │
 └── dist/                    # 当前唯一有效成片（直接输出，不建软链，不堆历史副本）
     ├── on-vocal.mp4
@@ -51,7 +53,8 @@
 
 - **无字底片放 `media/clean.mp4`**：对齐后的 MV、2× Adore 超分或插帧底片、以及耗时渲染的静止画 MAD 均保存为 `media/clean.*`（而非 `build/`）。只调整字幕时直接叠加新 Hook，不重渲画面；`just clean` 也不会误删底片。
 - **投稿档案放 `publish/`**：B 站封面原图、简介文本、`published.json` 与分 P 换源清单 `parts.json` 放在 `publish/`，与 `dist/` 中的成片分离。分 P 展示标题在 `publish/parts.json` 中映射，不写入视频文件名。 [准备与投稿](publishing.md)
-- **只留当前交付版**：`dist/` 只保留当前最新验收的成片和 `dist/SHA256SUMS`。历史评审会话、采用 token 与变更原因记在 `production.md`，不在工程内长期堆积多份历史 MP4 副本。
+- **只留当前交付版**：`dist/` 保存当前验收的成片和 `dist/SHA256SUMS`。Hook 需要作为独立文件交付时，将验收后的 Hook 保存到 `dist/`。历史评审会话、采用 token 与变更原因记在 `production.md`。
+- **留存制作证据**：将打轴备份、手写报告和需要回看的验收文件保存在 `records/`，并在 `production.md` 中链接。需要长期回放的评审应引用 `media/` 中的媒体。引用缓存评审视频的会话在清理后可用相同构建参数重新生成该文件。
 
 ## 多版本扩展（`versions/<slug>/`）
 
@@ -80,7 +83,7 @@
 
 多版本的中间产物与成片自动按 `<slug>` 隔离，不与主版冲突：
 
-- 中间产物：`build/versions/<slug>/lyrics.hook`、`build/versions/<slug>/samples/...`
+- 中间产物位于 `build/cache/versions/<slug>/`，例如 `lyrics.hook`、`samples/...`。
 - 最终成片：`dist/versions/<slug>/on-vocal.mp4`、`dist/versions/<slug>/off-vocal.mp4`、`dist/versions/<slug>/on-vocal-visualizer.mp4`
 
 | 常见多版本场景 | `versions/<slug>/` 只需放入 | 自动继承根工程 |
@@ -106,21 +109,35 @@
 | 命令 | 作用 |
 | --- | --- |
 | `just` | 列出全部可用任务 |
-| `just hook` | 从 `approved/` 重建（或直出构建）`lyrics.hook` |
-| `just pitch` | 合入旋律音高轨生成 `lyrics-with-pitch.hook`（可传 `channel=...`） |
+| `just hook` | 从 `approved/` 重建（或直出构建）`build/cache/lyrics.hook` |
+| `just pitch` | 合入旋律音高轨生成 `build/cache/lyrics-with-pitch.hook`（可传 `channel=...`） |
 | `just vocal` | 叠加 `lyrics.hook`、底片与原唱，渲染 `on-vocal.mp4` |
 | `just offvocal` | 以 `-c:v copy` 复用 `on-vocal.mp4` 视频流并换入伴奏，输出 `off-vocal.mp4` |
 | `just visualizer` | 叠加 `lyrics-with-pitch.hook` 渲染 `on-vocal-visualizer.mp4` |
-| `just sample t=12.0` | 在指定原曲时间截取单帧样张到 `build/samples/` |
-| `just review-video` | 从 `media/clean.*` 与原唱生成约每 0.25 秒有一个关键帧的评审视频 `build/review/review-seek.mp4` |
+| `just sample t=12.0` | 在指定原曲时间截取单帧样张到 `build/cache/samples/` |
+| `just review-video` | 从 `media/clean.*` 与原唱生成约每 0.25 秒有一个关键帧的评审视频 `build/cache/review/review-seek.mp4` |
 | `just verify` | 用 `ffprobe` 校验成片分辨率、帧率、音视频流及与原唱的时长一致性 |
 | `just checksums` | 为 `dist/` 下所有成片写入 `dist/SHA256SUMS` |
 | `just all` | 按当前版本配置顺序完成 Hook、成片、核验与校验和 |
 | `just all-versions` | 依次构建主版本与全部 `versions/*/` 并刷新 `dist/SHA256SUMS` |
-| `just clean` | 仅清理 `build/`（保留 `media/`、`approved/`、`publish/`、`scripts/`、`dist/`） |
-| `just clean-all` | 同时清理 `build/` 与 `dist/` |
+| `just clean-preview` | 查看将在整首歌范围内删除的缓存目录 |
+| `just clean` | 删除 `build/cache/`，含主版及所有版本的缓存 |
+| `just clean-all` | 删除 `build/cache/` 和 `dist/` |
 
 评审视频保留工程画幅比例，通常缩至 1280×720 以内。特殊比例在该尺寸内无法用偶数宽高表示时，使用能精确保留比例的最小偶数宽高。
+
+### 清理已有工程
+
+旧工程的 `build/` 其他内容、`work/`、`.work/` 和 `analysis/` 可能混有正式素材、制作记录和成片。核对具体文件后，可把确定可重建的旧文件归入 `build/cache/` 再清理。依赖旧路径的脚本和评审链接应继续使用原路径，或在迁移时一并更新。清理前结束正在写缓存的构建任务。
+
+已有 `just clean` 的工程在指向新版构建脚本后使用新清理范围。自定义 `justfile` 或未安装 `just` 时，直接执行相应的 Python 命令。以下从开发仓库运行，替换歌曲目录。
+
+```sh
+.venv/bin/python scripts/project_build.py --project "/path/to/song" clean --dry-run
+.venv/bin/python scripts/project_build.py --project "/path/to/song" clean
+```
+
+### 构建参数
 
 常用变量覆盖示例：
 
@@ -134,7 +151,7 @@ just fps=30000/1001 hook
 
 `just` 负责任务编排，增量跳过由 [`scripts/project_build.py`](../scripts/project_build.py) 维护：
 
-- 每个构建产物完成后，在 `build/.stamps/` 记录实际参与构建的输入文件指纹（相对路径、字节数、`mtime_ns`）、生效构建参数（如 `fps`、`offset_ms`、`encoder`、`version.json`）以及输出文件指纹。
+- 每个构建产物完成后，在 `build/cache/.stamps/` 记录实际参与构建的输入文件指纹（相对路径、字节数、`mtime_ns`）、生效构建参数（如 `fps`、`offset_ms`、`encoder`、`version.json`）以及输出文件指纹。清理后，下次构建会重新生成所需的产物和指纹。
 - 再次运行同一任务时，若输出存在且输入与参数均未变化，则直接跳过；任一输入或参数变动、或显式传 `force=1`（CLI `--force`）时重新构建。
 - 所有 Hook、成片与 `SHA256SUMS` 均先写入同目录临时文件，成功后再原子替换；中途失败会清理临时文件且不写入 stamp。
 - `just offvocal` 只依赖已生成的 `on-vocal.mp4` 换音轨，不会误触发整支原唱视频重压。

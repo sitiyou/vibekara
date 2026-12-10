@@ -64,6 +64,8 @@ flowchart LR
 
 Agent 在歌曲目录的 `production.md` 记录已完成阶段，新建歌曲工程遵循[项目布局规范](docs/project-layout.md)（含跨平台 `justfile` 构建入口），便于续作。本机素材库、字体习惯与模板收藏可保存在[本地偏好](docs/preferences.md)。
 
+在歌曲目录运行 `just clean-preview` 查看清理范围，运行 `just clean` 删除可重建的 `build/cache/`。旧版评审生成的磁盘缓存可按[评审存储说明](kara-previwer/README.md#评审存储)清理。
+
 <details>
 <summary><b>进阶：从 Python 直接导出</b></summary>
 

@@ -104,14 +104,6 @@ function prepareScene(core, sceneUrl, fonts, sceneBytes, fontBytes) {
 self.onmessage = async (event) => {
   const { id, wrapperUrl, wasmUrl, sceneUrl, fonts = [], start, end, fps } = event.data;
   try {
-    if (!sceneUrl) {
-      await Promise.all([
-        ensureCore(wrapperUrl, wasmUrl),
-        ...fonts.map((entry) => fetchFontBytes(entry.url)),
-      ]);
-      self.postMessage({ id, ok: true });
-      return;
-    }
     let prepared = preparedScene;
     if (activeSceneUrl !== sceneUrl || !prepared) {
       const compiler = ensureCore(wrapperUrl, wasmUrl);

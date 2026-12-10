@@ -64,7 +64,7 @@ class SceneCacheTest(unittest.TestCase):
             return exists
 
         with tempfile.TemporaryDirectory() as tmp:
-            session = SimpleNamespace(root=Path(tmp))
+            session = SimpleNamespace(cache=Path(tmp))
             proposal = {
                 "config": "recipe",
                 "parameters": [{"name": "spacing", "kind": "float"}],

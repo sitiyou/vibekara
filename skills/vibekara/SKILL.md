@@ -7,7 +7,9 @@ description: 组织整曲 karaoke 制作或从歌曲目录续作。根据用户�
 
 开始新任务时，默认检查并升级按安装教程部署的 vibekara。用户要求跳过自动升级时，沿用当前版本。升级后重读要用的 Skill。 [升级步骤](../../INSTALL.md#升级)
 
-先确认本次交付目标，再读歌曲目录的 `production.md` 和现有产物。用户未指定目录、也没有现成歌曲工程时，在 `~/.vibekara/projects/` 下为这首歌选目录。已设置 `VIBEKARA_HOME` 时用其 `projects/` 子目录。新建歌曲工程按[项目布局规范](../../docs/project-layout.md)组织：运行 `scripts/init_project.py` 生成跨平台 `justfile`、`production.md` 和 `media/`、`build/`、`dist/`，内部文件名不带歌名；多版本/改编版放入 `versions/<slug>/`。已有旧工程继续原地续作，不强行迁移。整曲默认交付可编辑 `.nto`、整曲 Hook 和 1080p60 原唱导练视频。有已核验的同版伴奏时一并交付伴奏版。单阶段请求只做该阶段需要的工作。
+先确认本次交付目标，再读歌曲目录的 `production.md` 和现有产物。用户未指定目录、也没有现成歌曲工程时，在 `~/.vibekara/projects/` 下为这首歌选目录。已设置 `VIBEKARA_HOME` 时用其 `projects/` 子目录。新建歌曲工程用 `scripts/init_project.py` 生成跨平台 `justfile`、`production.md` 和 `media/`。内部文件名不带歌名，多版本和改编版放入 `versions/<slug>/`。旧工程继续原地续作。[项目布局规范](../../docs/project-layout.md)
+
+把可重建的中间产物写入 `build/cache/`，供 `just clean` 清理。将需要回看的备份、人工报告和验收证据写入 `records/`。整曲默认交付可编辑 `.nto`、整曲 Hook 和 1080p60 原唱导练视频。有已核验的同版伴奏时一并交付伴奏版。将验收的 Hook 和视频放入 `dist/`。单阶段请求只做该阶段需要的工作。
 
 新项目有能定位录音的文件、链接或曲目信息即可开始。打开对应阶段前，按交付目标核对必要输入，并让素材阶段补本次缺项。[最低输入及格式](../../docs/media.md#可以提供什么)
 

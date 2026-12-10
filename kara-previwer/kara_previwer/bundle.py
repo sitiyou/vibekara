@@ -17,7 +17,7 @@ from .font_sizes import size_names
 from .hook import unpack
 
 COMPILER_INPUTS = frozenset({"python", "script", "project", "offset_ms", "resources", "dependencies"})
-STORED_COMPILER_FIELDS = COMPILER_INPUTS | {"template", "compiler_stamp"}
+STORED_COMPILER_FIELDS = COMPILER_INPUTS | {"template", "compiler_stamp", "wasm_dir"}
 # Editable windows are regenerated when the Hook exporter changes its packing.
 _HOOK_CACHE_VERSION = 9
 _PORTABLE_CACHE_VERSION = 2
@@ -247,9 +247,7 @@ def prepare(session, manifest, inherited=None):
         local = resolve_config(session.root, config)
         schema = compile_job(local, describe=True, values=proposal["values"], inherited=inherited or {})
         config["compiler_stamp"] = local["compiler_stamp"] = schema["compiler_stamp"]
-        wasm_dir = Path(schema.pop("wasm_dir"))
-        proposal["wasm"] = {key: store_file(wasm_dir / name) for key, name in
-                            (("wrapper", "wrapper.mjs"), ("module", "kara_core.wasm"))}
+        config["wasm_dir"] = schema.pop("wasm_dir")
         configs = session.root / "configs"
         configs.mkdir(exist_ok=True)
         content = json.dumps(config, sort_keys=True)
@@ -258,6 +256,7 @@ def prepare(session, manifest, inherited=None):
             f.write(content)
         os.replace(f.name, configs / key)
         proposal["config"] = key
+        proposal["wasm"] = {"wrapper": f"wasm/{key}/wrapper.mjs", "module": f"wasm/{key}/kara_core.wasm"}
         supports_continuous = schema.pop("continuous_resources", True)
         if clip.get("continuous") and not supports_continuous:
             raise ValueError("continuous preview requires a kara-templater build with continuous Hook support")
@@ -265,7 +264,8 @@ def prepare(session, manifest, inherited=None):
         window = segment_clip(clip, entry)
         proposal.update(schema)
         validate_values(proposal, proposal["values"])
-        proposal["portable"] = portable_bundle(session, proposal, proposal["values"])
+        portable = portable_bundle(session, proposal, proposal["values"])
+        proposal["portable"] = {"size_hints": portable.get("size_hints", {})}
         proposal["hook"] = compiled(
             session, {**proposal, "clip": window}, proposal["values"]
         )
@@ -274,7 +274,7 @@ def prepare(session, manifest, inherited=None):
         proposal["hook"] = store_file(proposal["hook"], hook=True)
     for preset in proposal.get("presets", []):
         validate_values(proposal, {**proposal.get("values", {}), **preset["values"]})
-    directory = session.root / proposal["hook"]
+    directory = session.asset_path(proposal["hook"])
     metadata = json.loads((directory / "textures.json").read_text())
     if "time" in metadata:
         timeline = metadata["time"]
@@ -455,7 +455,7 @@ def resource_path(proposal, values):
         [_HOOK_CACHE_VERSION, proposal["config"], options, clip["start"], clip["duration"]],
         sort_keys=True,
     ).encode()).hexdigest()
-    return "assets/" + digest_hex
+    return "cache/" + digest_hex
 
 
 def portable_bundle(session, proposal, values):
@@ -468,10 +468,10 @@ def portable_bundle(session, proposal, values):
             sort_keys=True,
         ).encode()
     ).hexdigest()
-    assets = session.root / "assets"
-    assets.mkdir(exist_ok=True)
-    scene_file = assets / f"{key}.scene.json"
-    manifest_file = assets / f"{key}.portable.json"
+    directory = session.cache
+    directory.mkdir(parents=True, exist_ok=True)
+    scene_file = directory / f"{key}.scene.json"
+    manifest_file = directory / f"{key}.portable.json"
     if manifest_file.is_file() and scene_file.is_file():
         return json.loads(manifest_file.read_text(encoding="utf-8"))
     # Several windows can request the same whole-song scene. Keep the
@@ -479,16 +479,16 @@ def portable_bundle(session, proposal, values):
     with _portable_lock:
         if manifest_file.is_file() and scene_file.is_file():
             return json.loads(manifest_file.read_text(encoding="utf-8"))
-        with tempfile.TemporaryDirectory(dir=assets) as tmp:
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
             staged_scene = Path(tmp) / "scene.json"
             result = compile_job(
                 config,
                 worker="metadata",
                 values=cached_vals,
                 portable_output=str(staged_scene),
-                font_dir=str(assets),
+                font_dir=str(directory),
             )
-            bundle = {"scene": f"assets/{scene_file.name}", "fonts": result["fonts"]}
+            bundle = {"scene": f"cache/{scene_file.name}", "fonts": result["fonts"]}
             if "size_hints" in result:
                 bundle["size_hints"] = result["size_hints"]
             staged_manifest = Path(tmp) / "portable.json"
@@ -502,8 +502,10 @@ def compiled(session, proposal, values, *, prefetch=False):
     """Resolve relative immutable source paths only in the trusted service."""
     config = local_config(session, proposal)
     clip = proposal["clip"]
-    target = session.root / resource_path(proposal, values)
+    route = resource_path(proposal, values)
+    target = session.asset_path(route)
     if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             staging = Path(tmp) / "parts"
             _export_window(
@@ -515,7 +517,7 @@ def compiled(session, proposal, values, *, prefetch=False):
             except OSError:
                 if not target.exists():
                     raise
-    return "assets/" + target.name
+    return route
 
 
 def native_preview(session, proposal, hook, values, *, thumbnail=False):
@@ -529,12 +531,14 @@ def native_preview(session, proposal, hook, values, *, thumbnail=False):
     key = hashlib.sha256(
         json.dumps(["candidate-card" if thumbnail else "song-clock", hook, values, clip], sort_keys=True).encode()
     ).hexdigest()
-    target = session.root / "assets" / (key + ".webm")
+    route = f"cache/{key}.webm"
+    target = session.asset_path(route)
     if not target.exists():
-        hook_dir = session.root / hook
+        hook_dir = session.asset_path(hook)
         if not hook_dir.is_dir() and "config" in proposal:
             hook = compiled(session, proposal, values)
-            hook_dir = session.root / hook
+            hook_dir = session.asset_path(hook)
+        target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             directory = Path(tmp)
             source = directory / "scene.hook"
@@ -592,4 +596,4 @@ def native_preview(session, proposal, hook, values, *, thumbnail=False):
                 capture_output=True,
             )
             os.replace(directory / "preview.webm", target)
-    return "assets/" + target.name
+    return route

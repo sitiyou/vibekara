@@ -80,11 +80,6 @@ function frameAtTime(clip, seconds) {
     : nearest;
 }
 
-function publishedWindowStart(clip) {
-  const width = clip.segment_frames;
-  return width ? Math.floor((clip.entry_frame ?? 0) / width) * width : undefined;
-}
-
 function App() {
   const [state, setState] = useState(null);
   const [proposal, setProposal] = useState(null);
@@ -427,20 +422,6 @@ function App() {
   }
 
   async function fetchPortableBundle(targetProposal, targetValues, extra = {}) {
-    if (
-      (extra.frame === undefined || extra.frame === publishedWindowStart(targetProposal.clip)) &&
-      !extra.whole &&
-      targetProposal.portable &&
-      sameValues(
-        { ...targetValues, ...materialDefaults },
-        { ...targetProposal.values, ...materialDefaults },
-      )
-    ) {
-      return {
-        ...targetProposal.portable,
-        hook: targetProposal.hook,
-      };
-    }
     const cacheKey = portableCacheKey(targetProposal, targetValues, extra);
     if (!portableCache.current.has(cacheKey)) {
       const req = api("scene", {
@@ -477,17 +458,6 @@ function App() {
       typeof Worker !== "undefined" &&
       Boolean(proposal.config);
 
-    function warmPublishedCompiler() {
-      const view = presented.current;
-      if (
-        canUseWasm && (proposal.parameters?.length || clip.segment_frames) &&
-        proposal.portable && view?.hook === proposal.hook && !view.fallback &&
-        wasmCompiler.current?.stamp !== (proposal.compiler_stamp ?? "")
-      ) {
-        getWasmCompiler().warm(proposal.portable.fonts).catch(() => {});
-      }
-    }
-
     if (clip.segment_frames) {
       const media = audio.current;
       const previous = presented.current;
@@ -512,28 +482,13 @@ function App() {
       };
       const wasmCompileWindow = canUseWasm
         ? async ({ first, start, end, fps }) => {
-            const publishedFirst = publishedWindowStart(proposal.clip);
-            if (!changed && first === publishedFirst) {
-              return { hook: proposal.hook, size_hints: proposal.portable?.size_hints };
+            const entry = Math.floor((clip.entry_frame ?? 0) / clip.segment_frames) * clip.segment_frames;
+            if (!changed && first === entry) {
+              return api("render", { version: proposal.version, direction, ...snapshot, frame: first });
             }
-            const selection = { frame: first };
-            const compile = ({ scene, fonts }) => getWasmCompiler().compileWindow({
-              sceneUrl: scene, fonts, start, end, fps,
-            });
-            // The published scene and fonts cover the whole song, while each
-            // window still needs its own server-issued Hook identity.
-            const published = !changed && proposal.portable;
-            const needsIdentity = first !== publishedFirst &&
-              !portableCache.current.has(portableCacheKey(proposal, snapValues, selection));
-            const [bundle, packed] = await Promise.all([
-              fetchPortableBundle(proposal, snapValues, selection),
-              published && needsIdentity ? compile(published) : undefined,
-            ]);
+            const bundle = await fetchPortableBundle(proposal, snapValues, { frame: first });
             if (seq !== latest.current)
               throw new DOMException("Preview selection changed", "AbortError");
-            if (packed && bundle.scene !== published.scene) {
-              throw new Error("窗口场景与发布场景不一致");
-            }
             const r = renderer.current;
             if (r?.has(bundle.hook)) {
               return {
@@ -546,7 +501,9 @@ function App() {
             return {
               hook: bundle.hook,
               size_hints: bundle.size_hints,
-              packed: packed ?? await compile(bundle),
+              packed: await getWasmCompiler().compileWindow({
+                sceneUrl: bundle.scene, fonts: bundle.fonts, start, end, fps,
+              }),
             };
           }
         : undefined;
@@ -620,10 +577,7 @@ function App() {
           setNativeActive(!!view.fallback);
           setReady(true);
         },
-        redraw: () => {
-          draw(undefined, true);
-          warmPublishedCompiler();
-        },
+        redraw: () => draw(undefined, true),
         status: setStatus,
         reportError,
         active: () => latest.current === seq,
@@ -637,25 +591,19 @@ function App() {
       };
     }
 
-    const geometry = { ...snapValues, ...materialDefaults };
     const key = geometryKey;
     setReady(false);
     const hit = cached.current.get(key);
 
     async function apply() {
       try {
-        const publishedHook = sameValues(geometry, { ...proposal.values, ...materialDefaults })
-          ? proposal.hook
-          : null;
-        let entry = publishedHook
-          ? { hook: publishedHook, size_hints: proposal.portable?.size_hints }
-          : hit;
+        let entry = proposal.config ? hit : { hook: proposal.hook };
         let packed = null;
         let usedWasm = false;
         const rendererInst = (renderer.current ??= createRenderer(
           canvas.current,
         ));
-        if (canUseWasm && !publishedHook && (!entry || !rendererInst.has(entry.hook))) {
+        if (canUseWasm && (!entry || !rendererInst.has(entry.hook))) {
           try {
             const bundle = await requestPreview(
               () => fetchPortableBundle(proposal, snapValues),
@@ -751,7 +699,6 @@ function App() {
         );
         canvas.current.dataset.hook = hook;
         canvas.current.dataset.values = JSON.stringify(displayed.values);
-        warmPublishedCompiler();
         if (resume.current) {
           resume.current = false;
           audio.current.play().catch(() => {});

@@ -49,7 +49,7 @@ class RevisionTest(unittest.TestCase):
                 }
             )
             edit = {"values": {"rate": 0.5}, "focus": ["rate"]}
-            portable = {"scene": "updated.scene.json", "fonts": []}
+            portable = {"scene": "updated.scene.json", "fonts": [], "size_hints": {"size": 76}}
             with (
                 patch("kara_previwer.proposals.compiled", return_value="updated"),
                 patch("kara_previwer.proposals.portable_bundle", return_value=portable) as bundle,
@@ -59,7 +59,7 @@ class RevisionTest(unittest.TestCase):
                 self.assertEqual(result, revise(session, 1, token, edit))
             self.assertEqual(result["template"], "stars")
             self.assertEqual(result["values"], {"rate": 0.5, "ink": "FFEEDD"})
-            self.assertEqual(result["portable"], portable)
+            self.assertEqual(result["portable"], {"size_hints": {"size": 76}})
             self.assertNotIn("fallback", result["clip"])
             self.assertEqual(session.state()["version"], 2)
 
@@ -231,8 +231,9 @@ def register(registry):
         encoding="utf-8",
     )
     assert prepare(session, custom)["sample"] == "指定の見本"
-    assert "portable" in proposal
-    assert proposal["portable"]["fonts"]
+    assert set(proposal["portable"]) == {"size_hints"}
+    assert session.asset_path(proposal["hook"]).is_dir()
+    assert sorted(path.suffix for path in (session.root / "assets").iterdir()) == [".nto", ".py"]
     session.publish(0, proposal)
 
     with (
@@ -241,6 +242,9 @@ def register(registry):
     ):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
+        cache_root = Path(server.scratch.name)
+        live = Session(session.root, cache_root=cache_root)
+        assert not live.asset_path(proposal["hook"]).exists()
         try:
             base = f"http://127.0.0.1:{server.server_port}/s/{session.root.name}/"
 
@@ -262,6 +266,8 @@ def register(registry):
             scene = recipe.build(document, recipe.resolve(proposal["values"]))
             [track] = scene.layout().tracks
             assert proposal["portable"]["size_hints"] == {"size": track.body_size_hint}
+            assert post("render")["hook"] == proposal["hook"]
+            assert (live.asset_path(proposal["hook"]) / "KARADATA.bin").is_file()
             assert post("scene", size=32)["scene"]
             spaced = post("scene", size=125, letter_gap=20)
             with urllib.request.urlopen(base + spaced["scene"]) as response:
@@ -305,10 +311,10 @@ def register(registry):
             )
             with urllib.request.urlopen(req) as resp:
                 scene_reply = json.loads(resp.read().decode("utf-8"))
-            assert scene_reply["scene"].startswith("assets/")
+            assert scene_reply["scene"].startswith("cache/")
             assert scene_reply["scene"].endswith(".scene.json")
             assert scene_reply["fonts"]
-            assert scene_reply["hook"].startswith("assets/")
+            assert scene_reply["hook"].startswith("cache/")
 
             # Verify Node.js can fetch from HTTP server, run wrapper.mjs + kara_core.wasm,
             # and unpack with frontend/wasm-compiler.js's unpackResources().
@@ -392,3 +398,4 @@ prepared.close();
         finally:
             server.shutdown()
             thread.join(timeout=5)
+    assert not cache_root.exists()

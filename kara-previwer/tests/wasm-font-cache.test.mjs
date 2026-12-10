@@ -36,20 +36,17 @@ test("the compiler releases inactive font bytes after overlapping scene loads", 
     id: ++nextId,
     wrapperUrl: `data:text/javascript,${encodeURIComponent(wrapper)}`,
     wasmUrl: "core",
-    sceneUrl: scene && `scene:${scene}`,
+    sceneUrl: `scene:${scene}`,
     fonts: names.map((name) => ({ url: `font:${name}` })),
     fps: 60,
   } });
   const count = (name) => requested.filter((url) => url === `font:${name}`).length;
 
-  const warm = request(null, ["start", "shared"]);
-  assert.deepEqual(requested, ["core", "font:start", "font:shared"]);
   const first = request("start", ["start", "shared"]);
-  assert.deepEqual(requested, ["core", "font:start", "font:shared", "scene:start"]);
+  assert.deepEqual(requested, ["core", "scene:start", "font:start", "font:shared"]);
   assert.equal(replies.length, 0);
   releaseCore.resolve();
-  await Promise.all([warm, first]);
-  assert.ok(replies.some(({ ok, buffer }) => ok && buffer === undefined));
+  await first;
   const slow = request("slow", ["slow", "shared"]);
   await sceneLoading.promise;
   const sameScene = request("slow", ["slow", "shared"]);
@@ -64,6 +61,6 @@ test("the compiler releases inactive font bytes after overlapping scene loads", 
   await request("back", ["start", "shared"]);
   assert.equal(count("start"), 2);
   assert.equal(count("shared"), 1);
-  assert.equal(replies.length, 7);
+  assert.equal(replies.length, 6);
   assert.ok(replies.every((reply) => reply.ok));
 });

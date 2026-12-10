@@ -2,6 +2,8 @@
 
 import base64
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -20,6 +22,35 @@ class ReviewTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.session = Session.create(self.root, "Song")
+
+    def test_legacy_cache_cleanup_preserves_fixed_hooks_media_and_feedback(self):
+        assets = self.session.root / "assets"
+        assets.mkdir()
+        fixed = assets / ("a" * 64)
+        generated = assets / ("b" * 64)
+        for hook in (fixed, generated):
+            hook.mkdir()
+            for part in ("KARADATA.bin", "KARAMASK.bin", "textures.json", "scene.frag", "scene.vk.frag"):
+                (hook / part).write_bytes(b"x")
+        media = assets / ("c" * 64 + ".webm")
+        native = assets / ("d" * 64 + ".webm")
+        font = assets / ("e" * 64 + ".font")
+        capture = assets / ("f" * 64 + ".png")
+        for file in (media, native, font, capture):
+            file.write_bytes(b"x")
+        self.session.publish(0, {
+            "hook": f"assets/{fixed.name}", "clip": {"audio": f"assets/{media.name}"},
+            "directions": [{"config": "compiled", "hook": f"assets/{generated.name}"}],
+        })
+        script = Path(__file__).resolve().parents[1] / "scripts/clean_cache.py"
+        command = [sys.executable, str(script), "--root", str(self.root)]
+        preview = json.loads(subprocess.check_output(command, text=True))
+        self.assertEqual(preview, {"applied": False, "items": 3, "bytes": 7})
+        self.assertTrue(all(path.exists() for path in (generated, native, font)))
+        result = json.loads(subprocess.check_output([*command, "--apply"], text=True))
+        self.assertEqual(result, {**preview, "applied": True})
+        self.assertTrue(all(not path.exists() for path in (generated, native, font)))
+        self.assertTrue(all(path.exists() for path in (fixed, media, capture, self.session.db)))
 
     def test_retry_reconnect_and_return_to_earlier_design(self):
         first = {"values": {"size": 100}}

@@ -109,7 +109,7 @@ def _store_font_bytes(font_dir: Path, data: bytes) -> str:
         except OSError:
             if not target.exists():
                 raise
-    return f"assets/{key}.font"
+    return f"cache/{key}.font"
 
 
 def font_layers(payload):

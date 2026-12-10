@@ -84,9 +84,6 @@ export function createWasmCompiler(stamp, assets) {
   }));
   return {
     stamp,
-    async warm(fonts) {
-      return request({ fonts: resolveFonts(fonts) });
-    },
     compileWindow({ sceneUrl, fonts, start, end, fps }) {
       return request({
         sceneUrl: resolveUrl(sceneUrl),

@@ -14,6 +14,19 @@
 
 以上路径相对于 vibekara 仓库根目录。默认端口 18673，状态保存在 `~/.vibekara/review/`。设置 `VIBEKARA_HOME` 时用其 `review/` 子目录。也可以设置 `KARA_REVIEW_ROOT`，或使用 `--root` 和 `--port` 指定会话位置。Ctrl+C 停止服务后可于同一端口恢复。
 
+## 评审存储
+
+会话长期保存模板及其资源、打轴输入、修订与选值、反馈截图和采用记录。只读评审还会保存用户提供的预编译 Hook。音视频引用源路径，Wasm 直接从发布所用的编译器读取。
+
+服务生成的 Hook、浏览器场景、字体副本、原生预览视频和缩略图写入系统临时目录。服务正常退出时清理，重新打开评审时按需生成。重建使用原模板和打轴输入，并依赖相应的编译器、字体及源媒体。
+
+旧版写到会话 `assets/` 的预览副本可以清理。从新版 checkout 执行，应用清理前先停止旧版评审服务和正在运行的发布任务。默认只统计待清理项和文件字节数，显式传 `--apply` 才删除。自定义评审目录时传入与服务相同的 `--root`。
+
+```sh
+python kara-previwer/scripts/clean_cache.py
+python kara-previwer/scripts/clean_cache.py --apply
+```
+
 ## For AI agents
 
 使用[评审 skill](../skills/kara-previwer/SKILL.md)制作候选和处理反馈。
@@ -194,7 +207,7 @@ def register(registry):
 
 `entry_frame` 是片段内从零计数的起播帧，可定位在第一次有代表性的入唱前。要更改交付帧率，从同一采用事件按所需帧率保存新快照。[验证编译环境](../docs/preferences.md#验证字幕编译环境)
 
-已有对齐底片时，可以用 `just review-video` 生成评审副本。副本沿用工程帧率和画幅比例，通常缩至 1280×720 以内，约每 0.25 秒有一个关键帧。把 `clip.audio` 指向 `build/review/review-seek.mp4` 并设置 `motion: true`。[构建命令](../docs/project-layout.md#初始化与构建命令)
+已有对齐底片时，可以用 `just review-video` 生成评审副本。副本沿用工程帧率和画幅比例，通常缩至 1280×720 以内，约每 0.25 秒有一个关键帧。把 `clip.audio` 指向 `build/cache/review/review-seek.mp4` 并设置 `motion: true`。需要在清理歌曲缓存后持续回放时，把评审媒体放入 `media/` 再发布。[构建命令](../docs/project-layout.md#初始化与构建命令)
 
 给变帧率底片单独编码时，可以加上 `-force_key_frames 'expr:gte(t,n_forced*0.25)'`。关键帧落在目标时间附近的源帧上，字幕按目标 PTS 求值。
 

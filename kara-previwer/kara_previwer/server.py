@@ -123,8 +123,8 @@ def validate_capture_time(clip, index, time):
 
 
 @lru_cache(maxsize=32)
-def candidate_card(root, version, direction):
-    session = Session(root)
+def candidate_card(root, cache_root, version, direction):
+    session = Session(root, cache_root=cache_root)
     revisions = session.state()["revisions"]
     if not 1 <= version <= len(revisions):
         raise ValueError("unknown version")
@@ -140,20 +140,23 @@ def candidate_card(root, version, direction):
         **window, "start": clip["start"] + offset, "media_offset": offset,
         "duration": min(3, end - offset),
     }
-    video = native_preview(session, {**proposal, "clip": short}, proposal["hook"], proposal["values"], thumbnail=True)
-    poster = (session.root / video).with_suffix(".jpg")
+    preview = {**proposal, "clip": short}
+    hook = resource_path(preview, proposal["values"]) if "config" in proposal else proposal["hook"]
+    video = native_preview(session, preview, hook, proposal["values"], thumbnail=True)
+    video_path = session.asset_path(video)
+    poster = video_path.with_suffix(".jpg")
     if not poster.is_file():
         sample = max(0, min(entry - offset, short["duration"] - 1 / clip["fps"]))
         with tempfile.TemporaryDirectory(dir=poster.parent) as folder:
             still = Path(folder) / "poster.jpg"
             subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-ss", str(sample), "-i", str(session.root / video),
+                ["ffmpeg", "-v", "error", "-nostdin", "-ss", str(sample), "-i", str(video_path),
                  "-frames:v", "1", str(still)],
                 check=False, capture_output=True,
             )
             if still.is_file():
                 still.replace(poster)
-    return {"video": video, "poster": "assets/" + poster.name} if poster.is_file() else {"video": video}
+    return {"video": video, "poster": f"cache/{poster.name}"} if poster.is_file() else {"video": video}
 
 
 def preview_window(session, proposal, values, frame, *, whole=False, presented=None):
@@ -164,7 +167,7 @@ def preview_window(session, proposal, values, frame, *, whole=False, presented=N
             return clip
         if presented and "config" in proposal:
             path = resource_path(proposal, values)
-            if presented == path and (session.root / path).is_dir():
+            if presented == path and session.asset_path(path).is_dir():
                 return clip
     return window
 
@@ -195,6 +198,7 @@ def wasm_asset_path(name: str) -> Path:
 class ReviewServer(ThreadingHTTPServer):
     def __init__(self, root: Path, port: int, executor: ThreadPoolExecutor):
         self.backend = backend_fingerprint()
+        self.scratch = tempfile.TemporaryDirectory(prefix="kara-previwer-")
         super().__init__(("127.0.0.1", port), Handler)
         self.root = root.resolve()
         self.executor = executor
@@ -203,6 +207,10 @@ class ReviewServer(ThreadingHTTPServer):
         self.font_lock = Lock()
         self.font_cache_until = 0
         self.font_catalog = {"groups": {}, "locales": {}}
+
+    def server_close(self):
+        super().server_close()
+        self.scratch.cleanup()
 
     def warm_compiler(self, session, proposal):
         if proposal is None or "config" not in proposal:
@@ -254,7 +262,8 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/s/([a-f0-9]{32})/(.*)", url.path)
         if not match:
             return self.respond({"error": "unknown session URL"}, 404)
-        session = Session(server.root / match[1])
+        cache_root = Path(server.scratch.name)
+        session = Session(server.root / match[1], cache_root=cache_root)
         if not session.db.exists():
             raise FileNotFoundError
         route = match[2]
@@ -294,17 +303,14 @@ class Handler(BaseHTTPRequestHandler):
                 presented=data.get("hook"),
             )
             segment = {**proposal, "clip": window}
-            initial = segment_clip(clip, clip.get("entry_frame", 0))
             if route == "scene":
                 if "config" not in proposal:
                     raise ValueError("fixed candidate")
                 bundle = portable_bundle(session, proposal, values)
                 hook = resource_path(segment, values)
                 return self.respond({**bundle, "hook": hook})
-            if values == proposal.get("values", {}) and window == initial:
-                hook = proposal["hook"]
-            elif "config" in proposal:
-                if route in {"submit", "collection"}:
+            if "config" in proposal:
+                if route in {"submit", "collection", "native"}:
                     hook = resource_path(segment, values)
                 else:
                     hook = compiled(
@@ -313,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                         values,
                         prefetch=route == "render" and data.get("prefetch") is True,
                     )
+            elif values == proposal.get("values", {}):
+                hook = proposal["hook"]
             else:
                 raise ValueError("fixed candidate")
             if route == "collection":
@@ -391,7 +399,7 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(url.query)
             version = int(query.get("version", ["0"])[0])
             direction = int(query.get("direction", ["0"])[0])
-            return self.respond(candidate_card(session.root, version, direction))
+            return self.respond(candidate_card(session.root, cache_root, version, direction))
         if route == "font-families":
             try:
                 return self.respond(server.font_families())
@@ -451,13 +459,18 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("此评审需要原编译器，请切回原环境或重新发布")
             immutable = bool(stamp)
             content_type = WASM_CONTENT_TYPES[path.suffix]
+        elif wasm := re.fullmatch(r"wasm/([a-f0-9]{64})/(kara_core\.wasm|wrapper\.mjs)", route):
+            config = local_config(session, {"config": wasm[1]})
+            path = Path(config["wasm_dir"]) / wasm[2]
+            immutable = True
+            content_type = WASM_CONTENT_TYPES[path.suffix]
         elif MEDIA_ROUTE.fullmatch(route):
             path = session.media_path(route)
         elif re.fullmatch(
-            r"assets/[a-f0-9]{64}(?:\.(?:png|jpeg|jpg|webp|ogg|wav|m4a|mp3|mp4|webm|font|wasm|mjs|scene\.json)|/(?:scene.frag|textures.json|KARA(?:MASK|DATA).bin))",
+            r"(?:assets|cache)/[a-f0-9]{64}(?:\.(?:png|jpeg|jpg|webp|ogg|wav|m4a|mp3|mp4|webm|font|wasm|mjs|scene\.json)|/(?:scene\.frag|textures\.json|KARA(?:MASK|DATA)\.bin))",
             route,
         ):
-            path = session.root / route
+            path = session.asset_path(route)
             immutable = route.endswith((".font", ".scene.json", ".wasm", ".mjs"))
             if route.endswith(".scene.json"):
                 content_type = "application/json; charset=utf-8"

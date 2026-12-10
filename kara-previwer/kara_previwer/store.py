@@ -9,9 +9,20 @@ import tempfile
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 
 
 MEDIA_ROUTE = re.compile(r"media/[a-f0-9]{64}\.[a-z0-9]+")
+_cache_root = None
+_cache_lock = Lock()
+
+
+def process_cache_root():
+    global _cache_root
+    with _cache_lock:
+        if _cache_root is None:
+            _cache_root = tempfile.TemporaryDirectory(prefix="kara-previwer-")
+        return Path(_cache_root.name)
 
 
 class Conflict(ValueError):
@@ -19,9 +30,20 @@ class Conflict(ValueError):
 
 
 class Session:
-    def __init__(self, root):
+    def __init__(self, root, *, cache_root=None):
         self.root = Path(root).resolve()
         self.db = self.root / "session.sqlite3"
+        self._cache_root = cache_root
+
+    @property
+    def cache(self):
+        root = self._cache_root if self._cache_root is not None else process_cache_root()
+        return root / hashlib.sha256(os.fsencode(self.root)).hexdigest()
+
+    def asset_path(self, route):
+        if route.startswith("cache/"):
+            return self.cache / route.removeprefix("cache/")
+        return self.root / route
 
     @classmethod
     def create(cls, parent, title):
