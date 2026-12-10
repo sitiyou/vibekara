@@ -2,7 +2,11 @@
 
 import argparse
 import json
+import os
 import re
+import shlex
+import shutil
+import sys
 from fractions import Fraction
 from pathlib import Path
 
@@ -16,12 +20,17 @@ def version_slug(value: str) -> str:
     return value
 
 
-def justfile(fps: str, offset_ms: int) -> str:
+def justfile(fps: str, offset_ms: int, *, dev: bool = False) -> str:
+    repo = 'vibekara / "checkout"'
+    python = 'vibekara / ".venv" / if os_family() == "windows" { "Scripts/python.exe" } else { "bin/python" }'
+    if dev:
+        repo = json.dumps(Path(__file__).resolve().parents[1].as_posix(), ensure_ascii=False)
+        python = json.dumps(Path(sys.executable).absolute().as_posix(), ensure_ascii=False)
     header = f'''set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 
 vibekara := env_var_or_default("VIBEKARA_HOME", home_directory() / ".vibekara")
-repo := env_var_or_default("VIBEKARA_REPO", vibekara / "checkout")
-python := env_var_or_default("VIBEKARA_PYTHON", vibekara / ".venv" / if os_family() == "windows" {{ "Scripts/python.exe" }} else {{ "bin/python" }})
+repo := env_var_or_default("VIBEKARA_REPO", {repo})
+python := env_var_or_default("VIBEKARA_PYTHON", {python})
 builder := repo / "scripts/project_build.py"
 fps := "{fps}"
 offset := "{offset_ms}"
@@ -58,7 +67,7 @@ default:
 
 
 def initialize(project: Path, version: str | None, fps: str, offset_ms: int,
-               *, force_justfile: bool = False) -> dict:
+               *, force_justfile: bool = False, dev: bool = False) -> dict:
     if version is not None:
         version_slug(version)
     try:
@@ -75,7 +84,7 @@ def initialize(project: Path, version: str | None, fps: str, offset_ms: int,
     production = f"# {project.name}\n\n" + "\n".join(
         f"## {section}\n" for section in ("制作范围", "素材", "打轴", "评审", "交付")
     )
-    files = {"justfile": justfile(fps.strip(), offset_ms), "production.md": production}
+    files = {"justfile": justfile(fps.strip(), offset_ms, dev=dev), "production.md": production}
     if version is not None:
         directories.append(f"versions/{version}/media")
         files[f"versions/{version}/version.json"] = "{}\n"
@@ -107,14 +116,27 @@ def main(argv=None) -> int:
     parser.add_argument("--version")
     parser.add_argument("--fps", default="60")
     parser.add_argument("--offset-ms", type=int, default=-100)
+    parser.add_argument("--dev", action="store_true",
+                        help="use this checkout and Python interpreter in the generated justfile")
     parser.add_argument("--force-justfile", action="store_true")
     args = parser.parse_args(argv)
     try:
         result = initialize(args.project, args.version, args.fps, args.offset_ms,
-                            force_justfile=args.force_justfile)
+                            force_justfile=args.force_justfile, dev=args.dev)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    if shutil.which("just") is None:
+        command = [sys.executable, str(Path(__file__).resolve().with_name("project_build.py")),
+                   "--project", result["project"], "hook", "--fps", args.fps.strip(),
+                   "--offset-ms", str(args.offset_ms)]
+        if args.version:
+            command.extend(("--version", args.version))
+        if os.name == "nt":
+            example = "& " + " ".join("'" + part.replace("'", "''") + "'" for part in command)
+        else:
+            example = shlex.join(command)
+        print(f"just is not installed. To build a Hook after song.nto is ready:\n{example}", file=sys.stderr)
     return 0
 
 

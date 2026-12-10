@@ -129,6 +129,21 @@ class ProjectLayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version directory does not exist"):
             project_build.Project(self.root, "missing")
 
+    def test_development_paths_and_missing_just_hint(self):
+        with patch.object(init_project.shutil, "which", return_value=None):
+            self.init("--dev", "--version", "demo", "--fps", "30", "--offset-ms", "25")
+        just = (self.root / "justfile").read_text(encoding="utf-8")
+        self.assertIn(f'env_var_or_default("VIBEKARA_REPO", "{project_build.ROOT.as_posix()}")', just)
+        self.assertIn(
+            f'env_var_or_default("VIBEKARA_PYTHON", "{Path(sys.executable).absolute().as_posix()}")', just
+        )
+        hint = self.stderr.getvalue()
+        self.assertIn("just is not installed", hint)
+        self.assertIn("project_build.py", hint)
+        self.assertIn(str(self.root), hint)
+        self.assertIn("--offset-ms", hint)
+        self.assertIn("--version", hint)
+
     def test_inputs_inherit_and_paths_follow_lookup_order(self):
         local = self.version("mix")
         original = self.write("media/origin.flac")
@@ -417,9 +432,22 @@ class ProjectLayoutTests(unittest.TestCase):
         args = ffmpeg.call_args.args[0]
         self.assertIn(str(video), args)
         self.assertIn(str(audio), args)
-        self.assertEqual(args[args.index("-g") + 1], "1")
+        self.assertIn("scale=1280:720:", args[args.index("-vf") + 1])
+        self.assertEqual(args[args.index("-g") + 1], "7")
+        self.assertEqual(args[args.index("-bf") + 1], "0")
+        self.assertEqual(args[args.index("-crf") + 1], "22")
+        self.assertEqual(args[args.index("-b:a") + 1], "192k")
         project.review_video()
         self.assertEqual(ffmpeg.call_count, 3)
+
+    def test_review_video_preserves_portrait_aspect_ratio(self):
+        self.version("portrait", width=1080, height=1920)
+        self.write("media/clean.mp4")
+        self.write("media/origin.wav")
+        ffmpeg = self.mock_ffmpeg()
+        project_build.Project(self.root, "portrait").review_video()
+        args = ffmpeg.call_args.args[0]
+        self.assertIn("scale=396:704:", args[args.index("-vf") + 1])
 
     def test_verify_reports_video_and_audio_errors_for_selected_version(self):
         self.version("720p30", width=1280, height=720, fps=30)

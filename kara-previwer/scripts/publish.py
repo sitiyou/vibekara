@@ -2,14 +2,14 @@
 
 from pathlib import Path
 
-from _common import print_json, review_parser
+from _common import check_review_service, print_json, review_parser
 
 from kara_previwer.proposals import directions
 from kara_previwer.store import Session
 
 
 def main() -> None:
-    parser = review_parser(__doc__, session=True)
+    parser = review_parser(__doc__, session=True, port=True)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--base", required=True, type=int)
     parser.add_argument("--feedback")
@@ -28,6 +28,7 @@ def main() -> None:
         if feedback is None:
             parser.error("unknown feedback")
         inherit = feedback["values"]
+    check_review_service(args.root, args.port)
     print_json(
         session.publish(
             args.base, directions(session, args.manifest, inherit), args.feedback

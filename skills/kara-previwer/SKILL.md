@@ -5,7 +5,7 @@ description: 在浏览器交给用户审核首次制作或修改的 karaoke 字�
 
 # 评审外部模板
 
-使用已保存的 `.nto` 和对齐后的媒体提交样式审核。模板设计参见 `kara-templater` 作者指南。评审和整曲导出复用同一个 `Scene` 构建函数，默认统一使用 `offset_ms: -100`，让歌词时间提前 100 ms。用户指定偏移时，两个阶段采用同一值。后续需要整曲交付时，从第一版起就用 `register(registry)` 注册可编译模板，并在方案中填写 `compiler.project`。[可运行模板](../vibekara-export/assets/template.py) · [方案格式](../../kara-previwer/README.md#方案文件)
+使用已保存的 `.nto` 和对齐后的媒体提交样式审核。模板设计参见 `kara-templater` 作者指南。评审和整曲导出复用同一个 `Scene` 构建函数。默认提前 100 ms，给观众留出看到歌词提示并反应的时间。回放后需要微调时，在方案中设置 `compiler.offset_ms`，并记录导出时使用的同一值。后续需要整曲交付时，从第一版起就用 `register(registry)` 注册可编译模板，并在方案中填写 `compiler.project`。[可运行模板](../vibekara-export/assets/template.py) · [方案格式](../../kara-previwer/README.md#方案文件)
 
 只评审现成片段时，用 `hook` 指向匹配时间窗且保留 `PTS` 的预编译 `.hook`，省略 `compiler`，直接使用下文的发布和反馈流程。该方案可播放、逐帧、截帧和提交意见；调参、采用快照和整曲重建需可编译方案。
 
@@ -23,7 +23,8 @@ description: 在浏览器交给用户审核首次制作或修改的 karaoke 字�
 
 用 Python 直接运行[评审脚本](../../kara-previwer/README.md#for-ai-agents)。用相同的 root 和 port 启动 `serve.py` 和 `create_session.py`，再用 `publish.py SESSION proposal.json --base 0` 发布。在 agy 里从歌曲项目目录用脚本的绝对路径创建会话。打开会话验证画面、音频和字幕后，发给用户会话链接及起播位置。确认创建结果里的 `codex_thread` 或 `agy_conversation`，保留评审服务供用户提交。已绑定时，服务会在收到网页提交后续接原线程。需要补接或手动恢复时，见[会话事件说明](../../kara-previwer/README.md#事件恢复与构建)。
 
-- 按通知中的事件 ID 和 token 处理本次反馈。通知只有摘要时，用 `wait_for_events.py SESSION --after CURSOR --timeout 0` 从上次已处理的 ID 读取，或用 `pending_events.py` 读取待处理提交（含所选方向、当前参数值、截帧批注与文字意见）。用 `claim_feedback.py SESSION TOKEN` 标记处理中，再用 `revise.py SESSION patch.json --base BASE --feedback TOKEN` 发布修订。优先用事件的 `base`，早期事件只有 `version`。更换模板时，在 patch 中填 `manifest`。
+- 按通知中的事件 ID 和 token 处理本次反馈。通知只有摘要时，用 `wait_for_events.py SESSION --after CURSOR --timeout 0` 从上次已处理的 ID 读取，或用 `pending_events.py` 读取待处理提交（含所选方向、当前参数值、截帧批注与文字意见）。用 `claim_feedback.py SESSION TOKEN` 标记处理中，再用 `revise.py SESSION patch.json --base BASE --feedback TOKEN` 发布修订。优先用事件的 `base`，早期事件只有 `version`。修改模板脚本时，在 patch 中填指向新脚本的 `manifest`。修订继承反馈提交的有效选值。如要用新默认值覆盖继承值，将本轮改动的字段填入 patch 的 `values`。
+- 没有网页反馈 token 时，用 `publish.py SESSION proposal.json --base N` 发布完整新方案，`N` 为当前版本。服务使用自定义端口时，发布和修订也传对应的 `--port`。若命令提示服务代码版本不同，从当前 checkout 重启服务后打开评审链接验证。
 - 用户在聊天中确认某版并要求导出时，先读 `session_state.py SESSION`。若 `accepted` 为空，按[聊天确认采用](../../kara-previwer/README.md#聊天确认采用)把已确认的版本、候选和完整选值提交到同一会话。若已有采用事件，核对是否与本次确认一致。
 - 对含 `compiler` 的可编译方案，从事件流读到「采用这版」后运行 `snapshot.py SESSION APPROVED`，其中 `APPROVED` 为输出目录（新工程主版默认存至 `approved/`，附加版本存至 `versions/<slug>/approved/`；评审辅助文件放 `build/review/`，见[项目布局规范](../../docs/project-layout.md)）。核对返回的版本、候选编号和 token 与采用事件一致。快照保留实际使用的参数值、模板和打轴输入。有指定交付帧率时，给 `snapshot.py` 加 `--fps`。将 `production.md` 的评审状态更新为已采用，记录采用来源（网页或聊天）、事件 ID、版本、候选、token 和快照位置，再交给导出阶段。
 - 续作先运行 `session_state.py`。可编译方案已有采用时核对快照。未采用时用 `pending_events.py` 查待处理事件，从本地最后处理的用户事件继续。只有反馈修订发布或采用输入保存后才记录对应事件 ID。已有处理结果时按 token 复用。将会话位置、游标和已有的采用快照写入 `production.md` 的评审段。

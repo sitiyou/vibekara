@@ -35,6 +35,7 @@ from .bundle import (
 from .preferences import Preferences
 from .proposals import decorate, reuse, save_package, selected
 from .store import MEDIA_ROUTE, Conflict, Session
+from .version import backend_fingerprint
 
 # Paused media elements can stop draining an open-ended range for minutes.
 MEDIA_RANGE_BYTES = 512 * 1024
@@ -193,8 +194,9 @@ def wasm_asset_path(name: str) -> Path:
 
 class ReviewServer(ThreadingHTTPServer):
     def __init__(self, root: Path, port: int, executor: ThreadPoolExecutor):
+        self.backend = backend_fingerprint()
         super().__init__(("127.0.0.1", port), Handler)
-        self.root = root
+        self.root = root.resolve()
         self.executor = executor
         self.warm_lock = Lock()
         self.warmed: set[tuple[Path, str]] = set()
@@ -247,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return self.respond({"error": "local host required"}, 403)
         url = urlsplit(self.path)
+        if self.command == "GET" and url.path == "/health":
+            return self.respond({"backend": server.backend, "root": str(server.root)})
         match = re.fullmatch(r"/s/([a-f0-9]{32})/(.*)", url.path)
         if not match:
             return self.respond({"error": "unknown session URL"}, 404)

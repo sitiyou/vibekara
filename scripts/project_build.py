@@ -383,9 +383,9 @@ class Project:
         return self.produce("pitch", self.build / "lyrics-with-pitch.hook", [program, self.song, lyrics],
                             {"fps": self.fps, "offset_ms": self.offset_ms, "channel": self.channel}, build)
 
-    def canvas_filter(self):
-        return (f"fps={self.fps},scale={self.width}:{self.height}:force_original_aspect_ratio=decrease:"
-                f"force_divisible_by=2,pad={self.width}:{self.height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
+    def canvas_filter(self, width, height):
+        return (f"fps={self.fps},scale={width}:{height}:force_original_aspect_ratio=decrease:"
+                f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
 
     def video_input(self, background, *, time=None):
         if background is None:
@@ -400,7 +400,7 @@ class Project:
 
     def shader_filter(self, hook, pixel_format):
         # FFmpeg runs from the Hook's directory so only its safe filename is in filter syntax.
-        return (f"{self.canvas_filter()},libplacebo=custom_shader_path={hook.name}:"
+        return (f"{self.canvas_filter(self.width, self.height)},libplacebo=custom_shader_path={hook.name}:"
                 f"colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format={pixel_format}")
 
     def render(self, kind, hook=None):
@@ -458,14 +458,23 @@ class Project:
     def review_video(self):
         clean = require_file(self.media("clean", VIDEOS | IMAGES), "media/clean.*")
         audio = require_file(self.audio("audio"), "media/origin.*")
+        # Review requires an exact aspect ratio match. H.264 4:2:0 needs even dimensions.
+        divisor = math.gcd(self.width, self.height)
+        ratio_width, ratio_height = self.width // divisor, self.height // divisor
+        scale = min(divisor, 1280 // ratio_width, 720 // ratio_height)
+        scale = max(2, scale - scale % 2)
+        width, height = ratio_width * scale, ratio_height * scale
+        gop = max(1, int(self.rate / 4))
 
         def build(output):
             run_ffmpeg([*self.video_input(clean), "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0",
-                        "-vf", self.canvas_filter(), *ENCODERS["libx264"], "-pix_fmt", "yuv420p",
-                        "-g", "1", *AAC, "-shortest", str(output)])
+                        "-vf", self.canvas_filter(width, height),
+                        "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
+                        "-g", str(gop), "-bf", "0", "-c:a", "aac", "-b:a", "192k",
+                        "-movflags", "+faststart", "-shortest", str(output)])
 
         return self.produce("review-video", self.build / "review/review-seek.mp4", [clean, audio],
-                            {"fps": self.fps, "width": self.width, "height": self.height}, build)
+                            {"fps": self.fps, "width": width, "height": height, "gop": gop}, build)
 
     def verify(self):
         files = sorted(path for path in self.dist.glob("*.mp4") if path.is_file())

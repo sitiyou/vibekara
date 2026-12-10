@@ -99,7 +99,9 @@
 ~/.vibekara/.venv/bin/python ~/.vibekara/checkout/scripts/init_project.py path/to/song-dir --version symphonic-spring
 ```
 
-进入歌曲目录后，通过 `just` 执行标准任务（未安装 `just` 时可直接运行 `justfile` 中对应的 `project_build.py` 命令）：
+从开发仓库初始化时，使用 `.venv/bin/python scripts/init_project.py path/to/song-dir --dev`，让生成的 `justfile` 默认使用当前 checkout 和解释器。换机器时可以用 `VIBEKARA_REPO` 和 `VIBEKARA_PYTHON` 覆盖这两个路径。已有工程需要重新生成入口时，先核对自定义任务，再使用 `--force-justfile`。
+
+进入歌曲目录后，通过 `just` 执行标准任务。未安装 `just` 时，初始化会打印可直接运行的 `project_build.py` 示例。
 
 | 命令 | 作用 |
 | --- | --- |
@@ -110,13 +112,15 @@
 | `just offvocal` | 以 `-c:v copy` 复用 `on-vocal.mp4` 视频流并换入伴奏，输出 `off-vocal.mp4` |
 | `just visualizer` | 叠加 `lyrics-with-pitch.hook` 渲染 `on-vocal-visualizer.mp4` |
 | `just sample t=12.0` | 在指定原曲时间截取单帧样张到 `build/samples/` |
-| `just review-video` | 从 `media/clean.*` 与原唱生成每帧关键帧的 `build/review/review-seek.mp4` |
+| `just review-video` | 从 `media/clean.*` 与原唱生成约每 0.25 秒有一个关键帧的评审视频 `build/review/review-seek.mp4` |
 | `just verify` | 用 `ffprobe` 校验成片分辨率、帧率、音视频流及与原唱的时长一致性 |
 | `just checksums` | 为 `dist/` 下所有成片写入 `dist/SHA256SUMS` |
 | `just all` | 按当前版本配置顺序完成 Hook、成片、核验与校验和 |
 | `just all-versions` | 依次构建主版本与全部 `versions/*/` 并刷新 `dist/SHA256SUMS` |
 | `just clean` | 仅清理 `build/`（保留 `media/`、`approved/`、`publish/`、`scripts/`、`dist/`） |
 | `just clean-all` | 同时清理 `build/` 与 `dist/` |
+
+评审视频保留工程画幅比例，通常缩至 1280×720 以内。特殊比例在该尺寸内无法用偶数宽高表示时，使用能精确保留比例的最小偶数宽高。
 
 常用变量覆盖示例：
 

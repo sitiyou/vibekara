@@ -23,7 +23,8 @@ def review(tmp_path):
 
         def get(path, headers=None):
             with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=3)) as conn:
-                conn.request("GET", f"/s/{session.root.name}/{path}", headers=headers or {})
+                route = path if path.startswith("/") else f"/s/{session.root.name}/{path}"
+                conn.request("GET", route, headers=headers or {})
                 response = conn.getresponse()
                 return response.status, response.headers, response.read()
 
@@ -32,6 +33,19 @@ def review(tmp_path):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_health_reports_fingerprint_from_startup(review, monkeypatch):
+    session, get = review
+    status, _, body = get("/health")
+    health = json.loads(body)
+    assert status == 200
+    assert health["root"] == str(session.root.parent)
+    assert len(health["backend"]) == 64
+    newer_backend = Mock(return_value="different")
+    monkeypatch.setattr("kara_previwer.server.backend_fingerprint", newer_backend)
+    assert json.loads(get("/health")[2]) == health
+    newer_backend.assert_not_called()
 
 
 def test_idle_poll_and_legacy_event_stream_resume(review):

@@ -18,7 +18,7 @@
 
 使用[评审 skill](../skills/kara-previwer/SKILL.md)制作候选和处理反馈。
 用共享环境执行下列脚本。示例路径相对于仓库根目录。使用自定义目录时，为服务和会话
-脚本传相同的 `--root`。自定义端口同时传给 `serve.py` 和 `create_session.py`。
+脚本传相同的 `--root`。自定义端口同时传给 `serve.py`、`create_session.py`、`publish.py` 和 `revise.py`。
 
 ```sh
 python kara-previwer/scripts/create_session.py '歌名'
@@ -28,6 +28,8 @@ python kara-previwer/scripts/claim_feedback.py SESSION FEEDBACK_UUID
 python kara-previwer/scripts/revise.py SESSION patch.json --base 1 --feedback FEEDBACK_UUID
 python kara-previwer/scripts/session_state.py SESSION
 ```
+
+`GET /health` 返回评审服务启动时的后端代码指纹和会话目录。发布或修订时，如果运行中的服务代码或会话目录跟当前命令不一致，脚本会向 stderr 输出提示。代码指纹不同时，从运行发布命令的 checkout 重启 `serve.py`。
 
 可编译方案采用后可保存快照并重建整曲：
 
@@ -120,18 +122,33 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 评审控件由模板在 `register` 中声明。用 `kara_previwer.templates.body_size` 和 `font_family` 指定字号与字体编辑器，用 `Field` 声明颜色、开关、选择和数值。`ReviewField.visible_when` 按其他参数的值显示控件，例如只在导唱启用时显示步数。给参数起能在修订间保留的名字，例如 `voice_em`、`chorus_color`、`count_in_steps`。`build(song, values)` 应用这些值，浏览器和采用重建使用同一套参数。方案可用 `focus` 指定常用项。
 
 ```python
-from kara_previwer.templates import Field, ReviewField, body_size, font_family
+from kara_previwer.templates import Field, body_size, font_family
+from kara_templater import Color, Scene, SwitchHighlight, Track, WipeHighlight
 
-parameters = (
-    font_family("voice_font", "sans-serif"),
-    body_size("voice_em", 72.0),
-    Field("count_in", "bool", True, "章首导唱"),
-    ReviewField("count_in_steps", "int", 3, "倒数步数", low=1, high=8, step=1,
-                visible_when={"count_in": (True,)}),
-)
+
+def build(song, values):
+    effect = WipeHighlight if values["highlight"] == "wipe" else SwitchHighlight
+    return Scene(width=song.width, height=song.height).add(Track(
+        source=song, font=values["voice_font"], size=values["voice_em"],
+        highlight=effect(color=Color.hex("#38bdf8")),
+    ))
+
+
+def register(registry):
+    registry.add(
+        id="lead",
+        title="主唱字幕",
+        build=build,
+        parameters=(
+            font_family("voice_font", "sans-serif", caption="主唱字体"),
+            body_size("voice_em", 72.0, caption="主唱字号"),
+            Field("highlight", "choice", "wipe", caption="高亮方式",
+                  choices=("wipe", "switch"), labels=("连续扫色", "逐音换色")),
+        ),
+    )
 ```
 
-将 `parameters` 传给 `registry.add`。`body_size` 的初始值用整数时只接受整数，用浮点数时接受小数。`visible_when` 控制面板显示，模板按自己的开关决定是否绘制该组件。
+`build` 收到的 `song` 是 `kara_templater.Document`。需要遍历歌词时用 `song.lyric_sources`。`choices` 是交给 `build` 的值，`labels` 按相同顺序提供界面名称。方案的 `summary` 写在 manifest 中。`body_size` 的初始值用整数时只接受整数，用浮点数时接受小数。`visible_when` 控制面板显示，模板按自己的开关决定是否绘制该组件。
 
 显式 `focus` 指定首屏字段。未指定时，最多五个字段的模板直接显示全部可见控件；字段更多时突出字号和字体，其余可见控件归入「高级选项」。
 
@@ -155,6 +172,8 @@ parameters = (
 
 收到反馈后，将 patch 交给 `revise.py`。`values` 只写本轮改动，`focus` 控制首屏细调字段。用户随时可展开其他参数或回看旧版。需要替换模板时传 `manifest` 路径，需要增添候选时传 `alternatives` 路径数组。无法继承的字段列在 `not_inherited`。模板附带的数据文件用 `compiler.resources` 指定，例如 `{"textures/star.png": "art/star.png"}`，脚本以自身所在目录为基准读取。发布、收藏和导出都会复制这些资源。
 
+修订会继承反馈里提交的有效选值，即使这些值最初来自旧模板的默认值。若本轮改了模板脚本，提供指向新脚本的 `manifest`。若本轮要用新默认值覆盖继承值，在 patch 的 `values` 中显式填入这些值。没有网页反馈 token 时，用 `publish.py SESSION proposal.json --base N` 发布完整方案，`N` 为当前版本。
+
 ```json
 {"values":{"border":7,"rate":0.5},"focus":["border","rate"],"summary":"加厚描边，减少星屑"}
 ```
@@ -175,17 +194,9 @@ parameters = (
 
 `entry_frame` 是片段内从零计数的起播帧，可定位在第一次有代表性的入唱前。要更改交付帧率，从同一采用事件按所需帧率保存新快照。[验证编译环境](../docs/preferences.md#验证字幕编译环境)
 
-如果正在编码供反复拖动评审的 H.264 预览视频，可以在 FFmpeg 编码命令里加上 `-force_key_frames 'expr:gte(t,n_forced*0.25)'`，让每次随机跳转只需从较近的关键帧开始解码。对变帧率视频，实际关键帧落在相应时间点附近的源帧上。这个选项只影响预览视频的编码，字幕仍按目标 PTS 求值。
+已有对齐底片时，可以用 `just review-video` 生成评审副本。副本沿用工程帧率和画幅比例，通常缩至 1280×720 以内，约每 0.25 秒有一个关键帧。把 `clip.audio` 指向 `build/review/review-seek.mp4` 并设置 `motion: true`。[构建命令](../docs/project-layout.md#初始化与构建命令)
 
-已有对齐的 H.264/AAC MP4 时，如果频繁跨段跳转仍有明显等待，可以生成一份每帧都能独立解码的评审副本。下面的命令保留变帧率画面的时间间隔，复制第一条音轨，并将副本写入新文件：
-
-```sh
-ffmpeg -n -i aligned.mp4 -map 0:v:0 -map 0:a:0 \
-  -c:v libx264 -preset veryfast -crf 20 -g 1 -fps_mode passthrough -enc_time_base demux \
-  -c:a copy -movflags +faststart review-seek.mp4
-```
-
-将 `clip.audio` 指向副本并启用 `motion: true`。副本会占用更多空间，最终压制继续使用原视频。
+给变帧率底片单独编码时，可以加上 `-force_key_frames 'expr:gte(t,n_forced*0.25)'`。关键帧落在目标时间附近的源帧上，字幕按目标 PTS 求值。
 
 省略 `segment_frames` 会在初始预览时编译整个预览范围；长曲（超过 8 秒）在修改参数后自动先按 2 秒窗口在浏览器 Wasm `PreparedScene` 中即时编译播放位置附近的字幕，稳定后再后台准备整曲资源。若采用显式按需分段（例如 60 fps 下 `segment_frames: 480`），浏览器 Worker 复用已加载的 `PreparedScene` 按段即时编译并预取下一段，导出采用版本时会重新编译整曲。
 
