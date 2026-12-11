@@ -10,8 +10,6 @@ import {
   Minimize,
   PanelRightClose,
   PanelRightOpen,
-  StepBack,
-  StepForward,
   Trash2,
   Type,
   X,
@@ -61,6 +59,7 @@ async function api(path, body) {
 }
 
 const mediaMicrosecond = 1e-6;
+const seekSeconds = 5;
 
 function mediaTimeForFrame(clip, frame, continuous = clip.continuous) {
   const seconds = frame / clip.fps;
@@ -742,6 +741,16 @@ function App() {
     draw(undefined, true);
   }, [proposal, values, direction]);
 
+  function seekBy(seconds) {
+    const view = presented.current;
+    const media = audio.current;
+    if (!view || !media) return;
+    const target = Math.max(0, Math.min(view.clip.duration, media.currentTime + seconds));
+    pendingStep.current = null;
+    media.currentTime = target;
+    if (media.paused) draw();
+  }
+
   function step(n) {
     const v = presented.current;
     if (!v) return;
@@ -882,7 +891,6 @@ function App() {
     }
   }
 
-  // Global keyboard shortcuts (Space, Left/Right, S, Escape)
   useEffect(() => {
     function onKey(e) {
       if (e.key === "Escape") {
@@ -901,16 +909,27 @@ function App() {
         e.ctrlKey ||
         e.altKey ||
         e.metaKey ||
-        e.target.closest(
-          'input, textarea, select, button, summary, [contenteditable], [role="dialog"], media-control-bar',
-        ) ||
         document.querySelector('[role="dialog"]:not([hidden])')
       )
         return;
-      if (e.code === "Space") toggle();
-      else if (e.key === "ArrowLeft" || e.key === "ArrowRight")
-        step(e.key === "ArrowLeft" ? -1 : 1);
-      else if (e.key.toLowerCase() === "s") grab();
+      const target = e.target;
+      const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
+      const transportSeek =
+        horizontal && target.closest("media-control-bar") && !target.closest("media-volume-range");
+      const timelinePlay = e.code === "Space" && target.closest("media-time-range");
+      if (
+        !transportSeek &&
+        !timelinePlay &&
+        target.closest("input, textarea, select, button, summary, [contenteditable], media-control-bar")
+      )
+        return;
+      if (horizontal) {
+        const direction = e.key === "ArrowLeft" ? -1 : 1;
+        if (e.shiftKey) step(direction);
+        else seekBy(direction * seekSeconds);
+      } else if (e.code === "Space") {
+        if (!e.repeat) toggle();
+      } else if (e.key.toLowerCase() === "s") grab();
       else return;
       e.preventDefault();
     }
@@ -1205,37 +1224,23 @@ function App() {
                   <media-play-button />
                   <button
                     type="button"
-                    aria-label="上一帧"
-                    title="上一帧 (←)"
+                    aria-label={`后退 ${seekSeconds} 秒`}
+                    title={`后退 ${seekSeconds} 秒 (←)`}
                     disabled={!ready}
-                    onClick={() => step(-1)}
+                    onClick={() => seekBy(-seekSeconds)}
                   >
-                    <StepBack />
+                    −{seekSeconds}s
                   </button>
                   <button
                     type="button"
-                    aria-label="下一帧"
-                    title="下一帧 (→)"
+                    aria-label={`前进 ${seekSeconds} 秒`}
+                    title={`前进 ${seekSeconds} 秒 (→)`}
                     disabled={!ready}
-                    onClick={() => step(1)}
+                    onClick={() => seekBy(seekSeconds)}
                   >
-                    <StepForward />
+                    +{seekSeconds}s
                   </button>
-                  <media-time-range
-                    onKeyDown={(e) => {
-                      if (
-                        e.code !== "Space" ||
-                        e.ctrlKey ||
-                        e.altKey ||
-                        e.metaKey ||
-                        e.isComposing ||
-                        capture
-                      )
-                        return;
-                      e.preventDefault();
-                      if (!e.repeat) toggle();
-                    }}
-                  />
+                  <media-time-range />
                   <span className="playback-clock" ref={clock} />
                   <media-mute-button />
                   <media-volume-range />
@@ -1281,7 +1286,9 @@ function App() {
                   <span>{statusText}</span>
                 </output>
                 {!errorDetails && (
-                  <span className="status-hints">Space 播放 · ←/→ 逐帧 · S 截帧</span>
+                  <span className="status-hints">
+                    空格播放/暂停 · ←/→ 跳 {seekSeconds} 秒 · Shift+←/→ 逐帧 · S 截帧
+                  </span>
                 )}
               </div>
               {errorDetails && errorDetails !== status && (
