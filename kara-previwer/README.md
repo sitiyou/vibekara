@@ -66,10 +66,15 @@ python kara-previwer/scripts/rebuild_hook.py song/approved lyrics.hook
 
 可编译方案的整曲导出需要采用记录。用户在聊天中明确说“没问题，导出”时，先用 `session_state.py SESSION` 核对这句话对应的版本、候选和完整 `values`。已发布方案的选值在 `revisions[version - 1]` 中，候选编号 0 指主方案，编号 1 起对应其 `directions`。如果用户确认的是某次已提交的调参，用那条反馈事件的 `version`、`direction` 和 `values`。新修订已经继承反馈时，以用户确认的新修订为准。
 
-已有匹配的 `accepted` token 时直接保存快照。若 `accepted` 为空，可在原评审页选中已确认的版本和候选，核对控件选值后代为点击「采用这版」。使用本地 API 时，向原会话的 `POST /s/<sid>/submit` 提交同一选择。
+已有匹配的 `accepted` token 时直接保存快照。若 `accepted` 为空，在确认采用的 Codex 线程中运行以下命令。BASE 是刚核对的会话版本，VERSION 是选中的版本，INDEX 是候选编号。
 
-- 确认的是已发布候选时，从该候选取 `values`、`hook`、`clip.id`，用 `clip.entry_frame`（省略时为 0）作为 `frame`。确认的是已提交的调参时，从对应反馈取 `values`、`hook`、`clip` 和 `frame`。
-- 用 JSON 发送 `action: "accept"`、新 UUID `token`、核对时的会话版本 `base`、所选 `version` 和 `direction`，以及上述 `values`、`hook`、`clip` 和 `frame`。若版本冲突或响应中断，重读会话核对实际采用结果。
+```sh
+python kara-previwer/scripts/accept_from_chat.py SESSION --base BASE --version VERSION --direction INDEX
+```
+
+命令从已发布的候选读取完整选值和预览位置。用户确认的是某次网页调参时，加上 `--feedback FEEDBACK_UUID` 读取该次反馈的参数与帧。版本冲突或命令中断时，重新读取会话，核对采用记录后再继续。
+
+聊天采用仍会产生可供快照和回放使用的 `accept` 事件。评审服务识别发起采用的 Codex 线程并跳过回送给该线程的通知。网页提交会正常通知绑定的会话。升级后请重启评审服务。其他环境可以在原评审页核对完整选值后采用。
 
 如果“这版”可能指多个候选，只问清所选方案。用户指的是浏览器里尚未提交的调整时，从原标签页采用以保留当前控件值；无法访问该页时，请用户在该页点「采用这版」。收到采用事件后运行 `snapshot.py SESSION song/approved`，核对 `accepted.json` 的版本、候选和完整选值，再用 `rebuild_hook.py song/approved lyrics.hook` 导出。
 

@@ -11,7 +11,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 
-
 MEDIA_ROUTE = re.compile(r"media/[a-f0-9]{64}\.[a-z0-9]+")
 _cache_root = None
 _cache_lock = Lock()
@@ -202,7 +201,13 @@ class Session:
             self.emit(db, "published", {"version": base + 1, "feedback": feedback})
             return proposal
 
-    def submit(self, payload):
+    def submit(self, payload, *, accepting_thread=None):
+        if "accepting_thread" in payload:
+            raise ValueError("reserved event field")
+        if accepting_thread is not None:
+            if payload["action"] != "accept":
+                raise ValueError("only acceptance can originate from chat")
+            accepting_thread = str(uuid.UUID(accepting_thread))
         submitted_version = payload.get("version")
         if type(submitted_version) is not int:
             raise ValueError("invalid submission version")
@@ -229,7 +234,11 @@ class Session:
                 or not 1 <= submitted_version <= version
             ):
                 raise Conflict("review version changed")
-            event = self.emit(db, action, payload)
+            # Keep provenance on the event, outside the browser's submission data.
+            details = payload.copy()
+            if accepting_thread is not None:
+                details["accepting_thread"] = accepting_thread
+            event = self.emit(db, action, details)
             db.execute("INSERT INTO submissions VALUES(?,?,?)", (token, encoded, event))
             if action == "accept":
                 db.execute("UPDATE session SET accepted=?", (token,))

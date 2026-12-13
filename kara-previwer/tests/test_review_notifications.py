@@ -1,11 +1,15 @@
 import json
 import sqlite3
+import subprocess
+import sys
 import uuid
 from contextlib import closing
+from pathlib import Path
 from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
+
 from kara_previwer import notify
 from kara_previwer.store import Session
 
@@ -65,7 +69,9 @@ def test_agy_replays_committed_event_only_after_resuming_bound_conversation(
 
 
 @pytest.mark.parametrize("upgrade_first", [True, False])
-def test_existing_codex_binding_keeps_its_destination_and_cursor(tmp_path, monkeypatch, upgrade_first):
+def test_existing_codex_binding_keeps_its_destination_and_cursor(
+    tmp_path, monkeypatch, upgrade_first
+):
     session = Session.create(tmp_path, "song")
     session.publish(0, {})
     thread = str(uuid.uuid4())
@@ -96,3 +102,83 @@ def test_forward_ignores_a_binding_that_has_not_committed_its_table(tmp_path):
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE binding (thread TEXT)")
         notify.forward(session)
+
+
+@pytest.mark.parametrize("origin", ["browser", "same", "other"])
+def test_acceptance_only_skips_its_own_codex_thread(tmp_path, monkeypatch, origin):
+    session = Session.create(tmp_path, "song")
+    session.publish(0, {})
+    thread = str(uuid.uuid4())
+    monkeypatch.setenv("CODEX_THREAD_ID", thread)
+    monkeypatch.setattr(notify.shutil, "which", lambda name: name)
+    notify.bind(session)
+    queue = MagicMock()
+    monkeypatch.setattr(notify, "_queue_codex", queue)
+    session.submit({"token": str(uuid.uuid4()), "version": 1, "action": "feedback"})
+    payload = {"token": str(uuid.uuid4()), "version": 1, "action": "accept"}
+    with pytest.raises(ValueError, match="reserved"):
+        session.submit(dict(payload, accepting_thread=thread))
+    sender = {"same": thread, "other": str(uuid.uuid4()), "browser": None}[origin]
+    event_id = session.submit(payload, accepting_thread=sender)
+    assert session.submit(payload, accepting_thread=sender) == event_id
+    for _ in range(5):
+        notify.forward(Session(session.root))
+    assert session.state()["saved"] == payload
+    assert session.events(event_id - 1)[0]["kind"] == "accept"
+    expected = ["feedback"] if origin == "same" else ["feedback", "accept"]
+    assert [call.args[-1]["kind"] for call in queue.call_args_list] == expected
+    with closing(sqlite3.connect(session.root / notify.BINDING)) as db:
+        assert db.execute("SELECT cursor FROM binding").fetchone()[0] == event_id
+
+
+@pytest.mark.parametrize("adjusted", [False, True])
+def test_chat_cli_accepts_exact_selection_once(tmp_path, monkeypatch, adjusted):
+    session = Session.create(tmp_path, "song")
+    thread = str(uuid.uuid4())
+    monkeypatch.setenv("CODEX_THREAD_ID", thread)
+    option = {
+        "hook": "a",
+        "values": {"size": 42},
+        "clip": {"id": "full", "entry_frame": 19},
+    }
+    session.publish(0, {"directions": [option]})
+    session.publish(1, {})
+    script = Path(__file__).resolve().parents[1] / "scripts/accept_from_chat.py"
+    cmd = [
+        sys.executable,
+        str(script),
+        session.root.name,
+        "--root",
+        str(tmp_path),
+        "--version",
+        "1",
+        "--direction",
+        "1",
+        "--base",
+        "2",
+    ]
+    if adjusted:
+        token = str(uuid.uuid4())
+        session.submit(
+            {
+                "action": "feedback",
+                "token": token,
+                "base": 2,
+                "version": 1,
+                "direction": 1,
+                "values": {"size": 57},
+                "hook": "b",
+                "clip": "full",
+                "frame": 73,
+            }
+        )
+        cmd.extend(["--feedback", token])
+    result = json.loads(subprocess.check_output(cmd, text=True))
+    assert result["values"] == {"size": 57 if adjusted else 42}
+    assert result["hook"] == ("b" if adjusted else "a")
+    assert result["frame"] == (73 if adjusted else 19)
+    assert session.state()["accepted"] == result["token"]
+    assert session.events(0)[-1]["accepting_thread"] == thread
+    retry = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    assert retry.returncode and "already accepted" in retry.stderr
+    assert session.state()["cursor"] == result["event"]

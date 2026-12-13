@@ -214,7 +214,12 @@ def forward(session, backend="codex", stop=None):
         db.execute("BEGIN IMMEDIATE")
         (cursor,) = db.execute("SELECT cursor FROM binding").fetchone()
         for event in session.events(cursor):
-            if event["kind"] in ("feedback", "accept"):
+            from_recipient = (
+                backend == "codex"
+                and event["kind"] == "accept"
+                and event.get("accepting_thread") == thread
+            )
+            if event["kind"] in ("feedback", "accept") and not from_recipient:
                 if backend == "agy":
                     _resume_agy(
                         binary, thread, workdir, session, event, stop or Event()

@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 import re
+import sys
 import tempfile
 import time
 from functools import partial
@@ -26,12 +27,13 @@ from bili_cli.commands.upload import (
     require_own_archive,
     vu,
 )
-from bili_cli.errors import BiliError
+from bili_cli.errors import BiliError, from_exception
 from bili_cli.runtime import run
 from bilibili_api.utils.network import Api
-from filelock import FileLock, Timeout
+from filelock import AsyncFileLock, FileLock, Timeout
 
-UPLOAD_COOLDOWN_SECONDS = 30
+UPLOAD_COOLDOWN_SECONDS = 60
+MAX_RETRIES = 3
 
 
 def invalid(message):
@@ -157,6 +159,77 @@ async def wait_upload_cooldown(receipt_path):
         await asyncio.sleep(remaining)
 
 
+def retry_delay(exc, error, attempt):
+    if error.code not in {"network_error", "rate_limited", "api_error"}:
+        return None
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None) or error.detail.get("http_status")
+    if status is not None and status not in (408, 429, 500, 502, 503, 504):
+        return None
+    if error.code == "api_error" and not status:
+        return None
+    minimum = error.detail.get("retry_after", 0)
+    if response is not None and "Retry-After" in response.headers:
+        value = response.headers["Retry-After"]
+        if not value.isdecimal():
+            # Do not retry sooner than a server deadline we cannot interpret.
+            return None
+        minimum = max(minimum, int(value))
+    return max(UPLOAD_COOLDOWN_SECONDS * 2**attempt, minimum)
+
+
+async def with_backoff(operation, *args):
+    """Retry transient failures before publication. Never replay the edit POST."""
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            return await operation(*args)
+        except Exception as exc:
+            if attempt == MAX_RETRIES:
+                raise
+            error = from_exception(exc)
+            delay = retry_delay(exc, error, attempt)
+            if delay is None:
+                raise
+            print(
+                f"{error.code}, {delay}s until retry {attempt + 1}/{MAX_RETRIES}",
+                file=sys.stderr,
+            )
+            await asyncio.sleep(delay)
+
+
+async def check_edit_limit():
+    guard.check("upload_edit")
+
+
+async def transfer(cred, file, line):
+    await _preflight(cred, file)
+    return await _upload_file(cred, file, line)
+
+
+async def upload_part(cred, account, file, line, state, state_path, key, expected_cids):
+    # Serialize files across different manifests, including separate agent processes.
+    marker = config.state_home() / f"vibekara-upload-{int(account)}"
+    async with AsyncFileLock(marker.with_suffix(".lock")):
+        receipts = [state_path] if state["uploads"] else []
+        if marker.exists():
+            receipts.append(marker)
+        if receipts:
+            await wait_upload_cooldown(max(receipts, key=lambda p: p.stat().st_mtime))
+        resource = await with_backoff(transfer, cred, file, line)
+        marker.touch()
+        if (
+            not resource.get("filename")
+            or not resource.get("cid")
+            or resource["cid"] in expected_cids
+        ):
+            raise BiliError("api_error", "上传返回的分 P 标识无效。")
+        state["uploads"][key] = {
+            "filename": resource["filename"],
+            "cid": resource["cid"],
+        }
+        write_state(state_path, state)
+
+
 async def edit_parts(path, apply, state_path, line):
     manifest = load_manifest(path)
     if not apply:
@@ -175,7 +248,11 @@ async def edit_parts(path, apply, state_path, line):
 async def execute_parts(manifest, apply, state_path, line):
     bvid = manifest["bvid"]
     cred = config.require_credential()
-    view = await _archive_view(cred, bvid)
+    view = (
+        await with_backoff(_archive_view, cred, bvid)
+        if apply
+        else await _archive_view(cred, bvid)
+    )
     require_own_archive(view, bvid)
     if reason := edit_blocker(view):
         raise invalid(reason)
@@ -232,7 +309,7 @@ async def execute_parts(manifest, apply, state_path, line):
     if not apply:
         return {"status": "preview", **summary}
 
-    guard.check("upload_edit")
+    await with_backoff(check_edit_limit)
     desired = []
     for position, part in enumerate(plan, 1):
         if part["action"] == "keep":
@@ -243,21 +320,16 @@ async def execute_parts(manifest, apply, state_path, line):
         key = str(position)
         file = Path(part["file"])
         if key not in state["uploads"]:
-            if state["uploads"]:
-                await wait_upload_cooldown(state_path)
-            await _preflight(cred, file)
-            resource = await _upload_file(cred, file, line)
-            if (
-                not resource.get("filename")
-                or not resource.get("cid")
-                or resource["cid"] in manifest["expected_cids"]
-            ):
-                raise BiliError("api_error", "上传返回的分 P 标识无效。")
-            state["uploads"][key] = {
-                "filename": resource["filename"],
-                "cid": resource["cid"],
-            }
-            write_state(state_path, state)
+            await upload_part(
+                cred,
+                archive["mid"],
+                file,
+                line,
+                state,
+                state_path,
+                key,
+                manifest["expected_cids"],
+            )
         if digest_file(file) != hashes[part["file"]]:
             raise invalid(f"视频在上传期间发生变化：{file}")
         desired.append(
@@ -266,7 +338,8 @@ async def execute_parts(manifest, apply, state_path, line):
 
     if len({p["cid"] for p in desired}) != len(desired):
         raise BiliError("api_error", "上传返回了重复的分 P 标识。")
-    latest = await _archive_view(cred, bvid)
+    await with_backoff(check_edit_limit)
+    latest = await with_backoff(_archive_view, cred, bvid)
     if build_edit(latest, {}) != before or edit_blocker(latest):
         raise invalid("上传期间稿件发生了变化，分 P 编辑未提交。")
     guard.check("upload_edit")
@@ -294,7 +367,7 @@ async def execute_parts(manifest, apply, state_path, line):
 
 async def verify(cred, bvid, expected, changes, state_path):
     for attempt in range(6):
-        current = await _archive_view(cred, bvid)
+        current = await with_backoff(_archive_view, cred, bvid)
         actual = [[int(p["cid"]), p["title"]] for p in current.get("videos", [])]
         archive = current.get("archive") or {}
         if expected == actual and (
@@ -307,7 +380,7 @@ async def verify(cred, bvid, expected, changes, state_path):
                 "parts": [{"cid": cid, "title": title} for cid, title in actual],
             }
         if attempt < 5:
-            await asyncio.sleep(2)
+            await asyncio.sleep(2 ** (attempt + 1))
     raise BiliError(
         "api_error",
         "创作中心暂未回读到预期的分 P 顺序或简介。",

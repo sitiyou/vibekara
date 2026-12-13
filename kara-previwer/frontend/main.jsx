@@ -25,6 +25,7 @@ import {
 import { createWasmCompiler } from "./wasm-compiler";
 import { Field, sizeSlider } from "./fields";
 import { Annotation } from "./annotations";
+import "media-chrome/lang/zh-CN";
 import "media-chrome/media-controller";
 import "media-chrome/media-control-bar";
 import "media-chrome/media-play-button";
@@ -60,6 +61,36 @@ async function api(path, body) {
 
 const mediaMicrosecond = 1e-6;
 const seekSeconds = 5;
+
+function SeekButton({ backward = false, disabled, onSeek }) {
+  const action = backward ? "后退" : "前进";
+  const label = `${action} ${seekSeconds} 秒`;
+  return (
+    <button
+      type="button"
+      className="seek-button"
+      aria-label={label}
+      aria-keyshortcuts={backward ? "ArrowLeft" : "ArrowRight"}
+      title={`${label} (${backward ? "←" : "→"})`}
+      disabled={disabled}
+      onClick={() => onSeek(backward ? -seekSeconds : seekSeconds)}
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+        <path
+          transform={backward ? undefined : "translate(24 0) scale(-1 1)"}
+          d="M12 1 8.5 4 12 7M9 4h3.5a9 9 0 1 1-8.25 5.4"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <text x="12.5" y="17.5" textAnchor="middle" fill="currentColor" fontSize="11.5" fontWeight="700">
+          {seekSeconds}
+        </text>
+      </svg>
+    </button>
+  );
+}
 
 function mediaTimeForFrame(clip, frame, continuous = clip.continuous) {
   const seconds = frame / clip.fps;
@@ -1175,7 +1206,7 @@ function App() {
                   }
                 }}
               >
-                <media-controller id="clock-controller" audio="" nohotkeys="">
+                <media-controller id="clock-controller" lang="zh-CN" audio="" nohotkeys="">
                   <Media
                     playsInline
                     ref={audio}
@@ -1221,27 +1252,16 @@ function App() {
 
               <div className="transport">
                 <media-control-bar mediacontroller="clock-controller">
-                  <media-play-button />
-                  <button
-                    type="button"
-                    aria-label={`后退 ${seekSeconds} 秒`}
-                    title={`后退 ${seekSeconds} 秒 (←)`}
-                    disabled={!ready}
-                    onClick={() => seekBy(-seekSeconds)}
-                  >
-                    −{seekSeconds}s
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`前进 ${seekSeconds} 秒`}
-                    title={`前进 ${seekSeconds} 秒 (→)`}
-                    disabled={!ready}
-                    onClick={() => seekBy(seekSeconds)}
-                  >
-                    +{seekSeconds}s
-                  </button>
-                  <media-time-range />
-                  <span className="playback-clock" ref={clock} />
+                  <SeekButton backward disabled={!ready} onSeek={seekBy} />
+                  <media-play-button aria-keyshortcuts="Space">
+                    <span slot="tooltip-play">播放（空格）</span>
+                    <span slot="tooltip-pause">暂停（空格）</span>
+                  </media-play-button>
+                  <SeekButton disabled={!ready} onSeek={seekBy} />
+                  <div className="playback-position">
+                    <media-time-range />
+                    <span className="playback-clock" ref={clock} />
+                  </div>
                   <media-mute-button />
                   <media-volume-range />
                   <button
