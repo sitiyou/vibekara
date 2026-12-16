@@ -5,7 +5,7 @@ description: 在浏览器交给用户审核首次制作或修改的 karaoke 字�
 
 # 评审外部模板
 
-使用已保存的 `.nto` 和对齐后的媒体提交样式审核。需要设计或修改歌词演出时，先读[特效设计指南](../../docs/effect-design.md)，再用 `kara-templater` 作者指南核对实现。评审和整曲导出复用同一个 `Scene` 构建函数。默认提前 100 ms，给观众留出看到歌词提示并反应的时间。回放后需要微调时，在方案中设置 `compiler.offset_ms`，并记录导出时使用的同一值。后续需要整曲交付时，从第一版起就用 `register(registry)` 注册可编译模板，并在方案中填写 `compiler.project`。[可运行模板](../vibekara-export/assets/template.py) · [方案格式](../../kara-previwer/README.md#方案文件)
+使用已保存的 `.nto` 和对齐后的媒体提交样式审核。首次设计或大改演出风格前，先确认已完成[作品解构](../../docs/song-analysis.md)（写入 `records/analysis.md`），再读[特效设计指南](../../docs/effect-design.md)、[字体选型指南](../../docs/typography.md)与[首轮设计](../../docs/first-review.md)制定视听映射简表，并用 `kara-templater` 作者指南核对实现。评审和整曲导出复用同一个 `Scene` 构建函数。默认提前 100 ms，给观众留出看到歌词提示并反应的时间。回放后需要微调时，在方案中设置 `compiler.offset_ms`，并记录导出时使用的同一值。后续需要整曲交付时，从第一版起就用 `register(registry)` 注册可编译模板，并在方案中填写 `compiler.project`。[可运行模板](../vibekara-export/assets/template.py) · [方案格式](../../kara-previwer/README.md#方案文件)
 
 只评审现成片段时，用 `hook` 指向匹配时间窗且保留 `PTS` 的预编译 `.hook`，省略 `compiler`，直接使用下文的发布和反馈流程。该方案可播放、逐帧、截帧和提交意见；调参、采用快照和整曲重建需可编译方案。
 
@@ -15,10 +15,11 @@ description: 在浏览器交给用户审核首次制作或修改的 karaoke 字�
 
 评审模板通过 `register(registry)` 注册 `build(song, values) -> Scene`，其中 `song` 是从本曲 `.nto` 加载的 `kara_templater.Document`。用 `compiler.python` 运行 `render_hook.py SONG.nto candidate.hook --script TEMPLATE.py --template ID` 即可单独试编候选。用 MIDI 通道选择器分轨，颜色通道由各计时片段携带。 [试编脚本](../vibekara-export/assets/render_hook.py) · [试编与布局检查](../../docs/first-review.md#试编与布局检查) · [导唱预设](../../deps/kara-templater/docs/guides/text-and-cues.md) · [矢量导唱示例](../../deps/kara-templater/examples/paw_countdown.py)
 
-在 `register` 中用稳定的参数名声明要开放的设置。用 `body_size` 开放字号滑杆和正字号输入，用 `font_family` 开放本机字体搜索和自由输入。用 `Field` 暴露本曲需要的高亮、入离场和导唱参数。可用 `ReviewField.visible_when` 在相关组件启用时显示其参数。导唱可开放步数和每步期望秒数，有 BPM 时自动吸附到最接近的二次幂拍长。用 `focus` 指定常用项，其余字段可在高级选项中调整。预览和采用快照使用相同的选值。花印、钟面等依赖字形位置的效果，在模板的 `build` 中先应用排版参数，再测量位置。
+在 `register` 中用稳定的参数名声明控件。用 `body_size` 开放字号滑杆和正字号输入，`font_family` 开放本机字体搜索和自由输入。导唱可开放步数和每步期望秒数，有 BPM 时自动吸附到最接近的二次幂拍长。预览和采用快照使用相同选值。`build` 先应用排版参数，再测量字形、定位自绘效果。
 
-首轮默认发布一个完整打磨的主方案。方向开放时，在发评审链接时附上简短的备选构想，需要看实际动效时可加短片段。用户要求比较多套完整方案时，候选共用同一份 `.nto`、媒体和时间区间。整曲评审把起播点设在有代表性的入唱前，有对齐的 MV
-或故事板时，`clip.audio` 填带原唱的无字幕 MP4，设置 `motion: true`，并在 `clip.background` 填同画幅的静态海报。评审直接读取这些源文件，保留原路径供回看。指定片段时只发布对应时间范围。
+首轮默认发布一套完整主案。同模板内可逆的机制切换优先用 `Field` 的 `choice`，用 `ReviewField(visible_when=...)` 显示相关参数，把切换项放进 `focus`。在 `build` 中按选值实现分支。用 `presets` 联动多项或恢复发布推荐值（`"values": {}`），提醒用户预设会重置未提交的手调。仅构建逻辑不同或方案互斥时用 `alternatives`，先比较共用同一份 `.nto`、偏移、媒体与时间窗的短片。[控件示例](../../docs/first-review.md#组织评审控件)
+
+整曲评审把起播点设在有代表性的入唱前，有对齐的 MV 或故事板时，`clip.audio` 填带原唱的无字幕 MP4，设置 `motion: true`，并在 `clip.background` 填同画幅的静态海报。评审直接读取这些源文件，保留原路径供回看。指定片段时只发布对应时间范围。
 [首轮设计](../../docs/first-review.md) · [时间轴](../../kara-previwer/README.md#整曲时间轴)
 
 ## 发布、反馈与采用
