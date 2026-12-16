@@ -944,13 +944,13 @@ svg {
   min-height: 0;
 }
 
-.workspace.mode-edit[data-panel-open="true"] .screen {
+.workspace.mode-edit[data-panel-open="true"] .player-region:not(:fullscreen) .screen {
   flex: none;
   aspect-ratio: var(--frame-ratio, 16 / 9);
   max-height: min(52dvh, 480px);
 }
 
-.workspace.mode-edit[data-wide="false"] .screen {
+.workspace.mode-edit[data-wide="false"] .player-region:not(:fullscreen) .screen {
   max-height: min(30dvh, 240px);
 }
 

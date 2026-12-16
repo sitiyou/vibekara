@@ -58,6 +58,7 @@ export function createRenderer(canvas) {
   const gl = canvas.getContext("webgl2", {
     alpha: true,
     premultipliedAlpha: true,
+    depth: false,
     antialias: false,
   });
   if (!gl) throw Error("此浏览器无法使用 WebGL 2");

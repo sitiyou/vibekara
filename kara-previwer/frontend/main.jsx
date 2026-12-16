@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { createRoot } from "react-dom/client";
+import { playFrames, sizePreview } from "./playback";
 import { segmentPlayer } from "./segments";
 import {
   createRenderer,
@@ -147,6 +148,14 @@ function App() {
   const [busy, setBusy] = useState(false);
 
   const canvas = useRef();
+  const displayBox = useRef();
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      displayBox.current = entry.contentRect;
+    });
+    observer.observe(canvas.current);
+    return () => observer.disconnect();
+  }, []);
   const audio = useRef();
   const renderer = useRef();
   const wasmCompiler = useRef(null);
@@ -365,7 +374,14 @@ function App() {
     );
     const continuous = c.continuous && !view.fallback;
     const seconds = continuous ? raw : index / c.fps;
+    const resized = !view.fallback && sizePreview(
+      canvas.current,
+      c,
+      audio.current.paused ? null : displayBox.current,
+      window.devicePixelRatio,
+    );
     if (
+      !resized &&
       !force &&
       (continuous ? view.seconds === seconds : view.frame === index)
     )
@@ -396,50 +412,11 @@ function App() {
   }
 
   useEffect(() => {
-    let raf;
-    let videoCallback;
-    let videoTime;
-    const media = audio.current;
-    const clear = () => {
-      videoTime = undefined;
-    };
-    const record = (_, metadata) => {
-      videoTime = metadata.mediaTime;
-      videoCallback = media.requestVideoFrameCallback(record);
-    };
-    if (
-      proposal?.clip?.motion &&
-      proposal?.clip?.continuous &&
-      media?.requestVideoFrameCallback
-    ) {
-      videoCallback = media.requestVideoFrameCallback(record);
-      for (const event of ["seeking", "pause", "emptied"])
-        media.addEventListener(event, clear);
-    }
-    const tick = () => {
-      if (media && !media.paused) {
-        const time =
-          videoCallback !== undefined && videoTime !== undefined
-            ? videoTime
-            : media.currentTime;
-        const view = presented.current;
-        if (view?.clip.motion && !view.clip.continuous && !view.fallback) {
-          media.currentTime;
-        }
-        draw(undefined, false, time);
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      if (videoCallback !== undefined) {
-        media.cancelVideoFrameCallback(videoCallback);
-        for (const event of ["seeking", "pause", "emptied"])
-          media.removeEventListener(event, clear);
-      }
-    };
-  }, [proposal?.clip?.motion, proposal?.clip?.continuous]);
+    if (!proposal) return;
+    return playFrames(audio.current, proposal.clip, (seconds) => {
+      draw(undefined, false, seconds);
+    });
+  }, [proposal]);
 
   function portableCacheKey(targetProposal, targetValues, extra) {
     return JSON.stringify([
@@ -840,8 +817,8 @@ function App() {
     let pixels = canvas.current;
     if (v.fallback || v.clip.motion) {
       pixels = document.createElement("canvas");
-      pixels.width = canvas.current.width;
-      pixels.height = canvas.current.height;
+      pixels.width = v.clip.width;
+      pixels.height = v.clip.height;
       const ctx = pixels.getContext("2d");
       ctx.drawImage(
         v.fallback ? fallback.current : media,

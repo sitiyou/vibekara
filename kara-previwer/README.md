@@ -91,7 +91,9 @@ python kara-previwer/scripts/accept_from_chat.py SESSION --base BASE --version V
 - **连续时间 Hook**（`kara-templater` 2.0 默认）：窗口起点须与 `clip.start` 一致（按单精度浮点核对），窗口终点须覆盖至 `clip.start + clip.duration` 或更晚；发布后会话自动启用连续时间模式。
 - **帧时钟 Hook**：不要设置 `clip.continuous: true`。`clip.start * clip.fps` 须对齐到整帧；Hook 的帧率须等于 `clip.fps`，起始帧须等于 `clip.start * clip.fps`，帧数须覆盖 `clip.duration`。
 
-评审页默认使用 `kara-templater` 2.0 的连续时间 Hook，按歌曲时间渲染。播放视频时，支持视频帧回调的浏览器以最近提交给合成器的视频帧时间为参考，按媒体时钟推进两帧之间的动画。暂停跳转使用选定的时间。连续预览截帧时，批注和历史对照使用画面实际呈现的歌曲时间。批注同时保存所属帧号，供定位对应资源窗口。`clip.fps` 决定逐帧步长和原生视频回退的帧率。
+评审页默认使用 `kara-templater` 2.0 的连续时间 Hook。播放时，字幕按浏览器刷新节奏读取媒体当前时间，24 fps 和 30 fps 的视频也能以 60 fps 显示扫色动画。在高刷新率屏幕上，评审页以 `60` 和 `clip.fps` 中较高的值为目标，按整次屏幕刷新间隔安排绘制。实际帧率取决于屏幕刷新率和设备性能。
+
+播放时 WebGL 按画面在屏幕上占用的物理像素绘制，最大为 `clip.width` × `clip.height`。暂停、逐帧和截帧使用方案原分辨率。连续预览截帧时，批注和历史对照使用字幕实际绘制的歌曲时间。批注同时保存所属帧号，供定位对应资源窗口。`clip.fps` 决定逐帧步长和原生视频回退的帧率。
 
 ```json
 {
@@ -225,7 +227,7 @@ WebGL 与原生回退共用控制栏和音频时钟。
 
 用装有 `pytest` 的开发解释器，在 `kara-previwer/` 目录运行
 `python -m pytest`。测试覆盖方案、反馈、快照、分段和导出。
-运行 `node --test tests/*.test.mjs` 验证暂停定位、播放预取及切换场景后的字体缓存。
+运行 `node --test tests/*.test.mjs` 验证播放时钟、预览分辨率、暂停定位、播放预取及切换场景后的字体缓存。
 
 前端需要 Node.js 20.19+（20.x）或 22.12+。从 `kara-previwer/` 运行
 `npm ci` 和 `npm run build`，将结果写入 `kara_previwer/web/`。
