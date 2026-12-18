@@ -34,7 +34,7 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = "http://127.0.0.1:" + server.address().port;
 const local = process.env.LOCAL_FONTS === "1";
 const browser = await chromium.launch({
-  headless: !local,
+  headless: process.env.HEADED !== "1",
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
   args: ["--enable-unsafe-swiftshader"],
 });

@@ -35,4 +35,6 @@ python -m http.server 18763 --bind 127.0.0.1 --directory kara-previwer/standalon
 
 构建后在本目录执行 `node test.mjs`。默认使用 `/usr/bin/chromium`，可通过 `CHROMIUM` 指定可执行文件。测试启动临时静态站点，阻止外部请求，验证字体导入、三种歌词输入、同步测量、回调、WebGL 预览、错误处理和 Hook 下载。输出保存在 `build/preview.hook`。
 
-安装 DejaVu Sans 后运行 `LOCAL_FONTS=1 STRESS=1 xvfb-run -a node test.mjs` 可测试 Chromium 的本机授权与 20 次字体、字号切换。测试仅在临时浏览器上下文中授权给本机测试站点。
+默认使用无头模式，无需桌面或 Xvfb。设置 `HEADED=1` 可在桌面上观察测试过程。GPU 性能和帧间隔需在目标显示环境中单独测量。
+
+安装 DejaVu Sans 后运行 `LOCAL_FONTS=1 STRESS=1 node test.mjs` 可测试 Chromium 的本机授权与 20 次字体、字号切换。测试仅在临时浏览器上下文中授权给本机测试站点。
