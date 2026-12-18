@@ -63,10 +63,23 @@ try {
   const start = Date.now();
   if (local) {
     const cdp = await page.context().newCDPSession(page);
+    const { targetInfo } = await cdp.send("Target.getTargetInfo");
+    assert.ok(targetInfo.browserContextId);
     await cdp.send("Browser.grantPermissions", {
+      browserContextId: targetInfo.browserContextId,
       permissions: ["localFonts"],
       origin,
     });
+    assert.equal(
+      await page.evaluate(async () => {
+        const permission = await navigator.permissions.query({
+          name: "local-fonts",
+        });
+        return permission.state;
+      }),
+      "granted",
+      "Local font permission must be granted before opening the picker",
+    );
     await page.click("#local");
     await page.selectOption("#installed", { label: "DejaVu Sans" });
   } else {
