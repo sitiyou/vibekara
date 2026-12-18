@@ -1,0 +1,11 @@
+{
+  "name": "kara-static",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "pyodide": "314.0.8"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

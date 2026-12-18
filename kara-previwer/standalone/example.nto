@@ -1,0 +1,71 @@
+{
+  "analysis": {
+    "a4": 440.0,
+    "channels": "mono",
+    "fft_points": 8192,
+    "t_num": 100.0
+  },
+  "audio": "missing.wav",
+  "channels": [],
+  "editor": {
+    "division": "beats",
+    "grid_offset_ms": 0,
+    "snap": 0.5,
+    "zoom_x": 48.0,
+    "zoom_y": 16.0
+  },
+  "format": "namioto",
+  "lyric_colors": {
+    "channel_0": "#d97070",
+    "channel_1": "#d99a62",
+    "channel_10": "#ca83a4",
+    "channel_11": "#cc8390",
+    "channel_12": "#c28d77",
+    "channel_13": "#899bb0",
+    "channel_14": "#b09b75",
+    "channel_15": "#87b5a0",
+    "channel_2": "#c9ad58",
+    "channel_3": "#9daa68",
+    "channel_4": "#6da581",
+    "channel_5": "#58a69e",
+    "channel_6": "#649fbd",
+    "channel_7": "#738fc4",
+    "channel_8": "#9382bd",
+    "channel_9": "#b383b4"
+  },
+  "lyrics": {
+    "flagged": [],
+    "key": "",
+    "model": "",
+    "problems": [],
+    "raw": [],
+    "scores": [],
+    "text": "A"
+  },
+  "note_id": 1,
+  "notes": [
+    {
+      "channel": 0,
+      "duration": 1.0,
+      "pitch": 60,
+      "start": 1.0
+    }
+  ],
+  "playback": {
+    "audio_volume": 80,
+    "midi_volume": 80,
+    "speed": 1.0
+  },
+  "spectrum": {
+    "contrast": 1.0,
+    "gain": 240.0
+  },
+  "tempo": {
+    "bpm": 120.0
+  },
+  "version": 1,
+  "view": {
+    "center_x": 8.0,
+    "center_y": 48.0
+  }
+}
