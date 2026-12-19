@@ -101,6 +101,7 @@ class ProjectLayoutTests(unittest.TestCase):
                 self.assertIn(f'\n{recipe}:\n    {{{{invoke}}}}"{{{{python}}}}" "{{{{builder}}}}"', just)
         self.assertEqual(just.count('--version "{{version}}" --force-flag "{{force}}"'), 11)
         self.assertIn('clean-preview:\n    {{invoke}}"{{python}}" "{{builder}}" clean --dry-run', just)
+        self.assertIn('studio:\n    {{invoke}}"{{python}}" "{{repo}}/scripts/studio.py" . --fps "{{fps}}" --offset-ms "{{offset}}"', just)
         self.assertNotIn(self.root.name, just)
         self.write("production.md", "notes already made")
         self.write("justfile", "local recipes")

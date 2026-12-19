@@ -1,0 +1,326 @@
+.browser-studio {
+  --bg-panel: #191c22;
+  --bg-canvas: #101217;
+  --accent: #89e5c7;
+  --border-subtle: #2b3038;
+  --border-default: #383f48;
+}
+.browser-studio .topbar {
+  height: 52px;
+  padding-inline: 16px;
+  background: #191c22;
+  box-shadow: 0 1px #090b0d;
+}
+.browser-studio .brand-mark {
+  border-right: 1px solid #40444c;
+  padding-right: 14px;
+  margin-right: 3px;
+  border-radius: 0;
+}
+.browser-studio .brand-mark svg {
+  width: 20px;
+  height: 20px;
+}
+.browser-studio .topbar .btn {
+  height: 30px;
+  font-size: 12px;
+}
+.project-state {
+  color: #929ca8;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.project-state[data-dirty="true"],
+.browser-studio .external {
+  color: #ffcb81;
+}
+.workbench {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.workbench .workspace {
+  min-width: 0;
+}
+.workbench
+  .workspace[data-wide="true"][data-panel-open="true"]:not([data-code="true"]) {
+  grid-template-areas: "player split inspector" "timeline timeline timeline";
+}
+.workbench .workspace-resizer {
+  background: #101217;
+}
+.workbench .player-region {
+  padding: 8px 0 0 8px;
+}
+.workbench .player-card {
+  background: #0d1014;
+  border-radius: 6px 6px 0 0;
+}
+.workbench .screen {
+  background: #0d1014;
+}
+.stage-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.workbench .web-transport {
+  height: 46px;
+  padding: 6px 12px;
+  background: #1a1e25;
+}
+.workbench .web-transport output {
+  font-family: monospace;
+}
+.workbench .status-strip {
+  background: #14171c;
+  min-height: 26px;
+  font-size: 11px;
+}
+.workbench .timeline {
+  border-top: 1px solid #363b42;
+  background: #1b1f25;
+}
+.tool-rail,
+.bin {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  border-right: 1px solid var(--border-subtle);
+}
+.tool-rail {
+  width: 58px;
+  align-items: center;
+  gap: 6px;
+  background: #14171c;
+  padding: 8px 0;
+}
+.tool-rail button {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 5px;
+  width: 46px;
+  height: 52px;
+  border-radius: 7px;
+  font-size: 11px;
+  color: #98a1af;
+}
+.tool-rail button:hover,
+.asset:hover {
+  background: #282d37;
+  color: white;
+}
+.tool-rail button[aria-pressed="true"],
+.asset[aria-pressed="true"] {
+  background: #203934;
+  color: #91e8ce;
+}
+.tool-rail button svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.65;
+}
+.tool-rail button.bin-toggle {
+  height: 28px;
+  margin-bottom: 6px;
+  background: none;
+}
+.bin {
+  width: clamp(182px, 14vw, 248px);
+  background: #191c22;
+}
+.bin-title,
+.asset-tree h3,
+.history-stack h3,
+.selection h3,
+.changes h3,
+.workbench .panel-body h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 14px 0;
+  color: #c7cfd9;
+}
+.bin-title {
+  padding: 0 14px;
+  height: 44px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.bin-title svg,
+.selection strong {
+  color: #88dfc6;
+}
+.asset-tree {
+  flex: 1;
+  overflow: auto;
+  padding: 0 8px;
+}
+.asset-tree h3 {
+  padding: 18px 6px 8px;
+  color: #8e99a9;
+}
+.asset {
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 5px;
+  color: #d5d9df;
+  min-width: 0;
+}
+.asset svg {
+  flex: none;
+  color: #92a8bc;
+}
+.asset span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.asset small {
+  margin-left: auto;
+  white-space: nowrap;
+  color: #9ca9ba;
+}
+.recipe {
+  padding-left: 32px;
+  font-family: monospace;
+  color: #8fd8c0;
+}
+.bin-meta {
+  padding: 14px;
+  font-size: 11px;
+  color: #8996a8;
+  border-top: 1px solid var(--border-subtle);
+}
+.workbench .panel-header {
+  background: #1d2128;
+}
+.workbench .panel-body {
+  padding: 16px;
+}
+.workbench .panel-body p {
+  line-height: 1.65;
+  font-size: 12px;
+}
+.workbench .inputs h2 {
+  font-size: 13px;
+}
+.workbench .inputs .picker-row {
+  flex-wrap: wrap;
+}
+.workbench .panel-body textarea {
+  margin: 12px 0;
+}
+.selection,
+.note-card {
+  margin-bottom: 14px;
+  background: #21272f;
+  border: 1px solid #343e48;
+  border-radius: 6px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.selection h3 {
+  padding-top: 0 !important;
+}
+.selection strong {
+  font-size: 15px;
+}
+.changes pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  background: #101318;
+  padding: 8px;
+  margin: 12px 0;
+}
+.changes [data-sign="+"] {
+  background: #16352d;
+  color: #95e4bf;
+}
+.changes [data-sign="-"] {
+  background: #421e28;
+  color: #ffadbb;
+}
+.note-card {
+  margin-top: 10px;
+}
+.note-card img {
+  width: 100%;
+}
+.project-opening {
+  padding: 12vh 10vw;
+}
+@media (max-width: 1110px) {
+  .bin,
+  .tool-rail button.bin-toggle {
+    display: none;
+  }
+}
+@media (max-width: 855px) {
+  .workbench {
+    flex-direction: column;
+  }
+  .tool-rail {
+    width: 100%;
+    height: 38px;
+    flex-direction: row;
+    justify-content: center;
+    background: #181c22;
+  }
+  .tool-rail button {
+    display: flex;
+    width: auto;
+    height: 30px;
+    padding: 0 9px;
+  }
+  .tool-rail button svg {
+    width: 14px;
+  }
+  .workbench .player-region {
+    padding: 0;
+  }
+  .browser-studio .project-state {
+    display: none;
+  }
+  .browser-studio .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 44px;
+    padding: 6px 9px;
+    gap: 4px;
+    display: flex;
+  }
+  .browser-studio .topbar-brand {
+    display: flex;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .browser-studio .topbar-title {
+    max-width: 24vw;
+  }
+  .browser-studio .topbar-actions {
+    margin-left: auto;
+  }
+  .workbench .web-transport {
+    gap: 2px;
+    padding: 4px;
+  }
+}
+@media (max-width: 400px) {
+  .tool-rail button {
+    padding: 0 5px;
+  }
+  .browser-studio .topbar .btn {
+    padding-inline: 5px;
+  }
+}

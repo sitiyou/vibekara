@@ -16,7 +16,7 @@ description: 组织整曲 karaoke 制作、设计歌词特效或从歌曲目录�
 打轴、评审或导出时，复用已核实的项目解释器。首次部署按
 [安装向导](../../INSTALL.md)创建共享环境和注册 Skill。
 
-查找额外工具、媒体库或默认样式时，先读本地 `preferences.md`。只有用户明确要求长期保存时才更新偏好。[查找和复用工具](../../docs/preferences.md#查找本机工具)
+新建歌曲工程时按[新建目录规则](../../docs/preferences.md#新建歌曲工程)选择路径，显式传给 `scripts/init_project.py`。查找额外工具、媒体库或默认样式时，先读本地 `preferences.md`。只有用户明确要求长期保存时才更新偏好。[查找和复用工具](../../docs/preferences.md#查找本机工具)
 
 ## 从素材到交付
 

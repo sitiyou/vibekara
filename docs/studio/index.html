@@ -1,0 +1,1044 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Vibekara Studio · 工作区原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #111315;
+      --panel: #191c20;
+      --edge: #303339;
+      --muted: #9fa6b1;
+      --green: #88e8cd;
+      --gold: #ffc576;
+      font:
+        14px/1.5 system-ui,
+        sans-serif;
+      background: var(--bg);
+      color: #edf0f5;
+    }
+    body {
+      margin: 0;
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: 54px minmax(0, 1fr) 26px;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+      accent-color: var(--green);
+    }
+    button {
+      background: none;
+      border: 1px solid transparent;
+      cursor: pointer;
+      padding: 6px 10px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    button:hover,
+    button[aria-pressed="true"] {
+      background: #32373e;
+      color: white;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--green);
+    }
+    small,
+    footer,
+    .sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    header,
+    footer,
+    nav,
+    .row,
+    .bar,
+    .tools,
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header,
+    footer {
+      padding: 0 15px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--edge);
+    }
+    header {
+      justify-content: space-between;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+    }
+    header > .row:last-child {
+      justify-self: end;
+    }
+    nav {
+      background: #0e1013;
+      border: 1px solid var(--edge);
+      padding: 3px;
+      border-radius: 8px;
+      gap: 2px;
+    }
+    nav button {
+      padding: 5px 20px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    nav button[aria-pressed="true"] {
+      color: var(--green);
+      background: #273936;
+    }
+    .brand {
+      font-weight: 680;
+      letter-spacing: -0.3px;
+    }
+    .mark {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .mark i {
+      width: 3px;
+      background: var(--green);
+      height: 10px;
+      border-radius: 3px;
+      transform: skew(-14deg);
+    }
+    .mark i:nth-child(2) {
+      height: 22px;
+    }
+    .mark i:nth-child(3) {
+      height: 16px;
+    }
+    .sep {
+      width: 1px;
+      height: 16px;
+      background: var(--edge);
+      margin: 0 4px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(304px, 23vw, 356px);
+      min-height: 0;
+    }
+    body[data-mode="code"] main,
+    body.focus main {
+      grid-template-columns: 1fr;
+    }
+    body[data-mode="code"] aside,
+    body.focus aside,
+    body:not([data-mode="code"]) article,
+    body.focus article,
+    [hidden] {
+      display: none !important;
+    }
+    .center {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) clamp(148px, 22vh, 228px);
+      min-width: 0;
+      min-height: 0;
+    }
+    .focus .center {
+      grid-template-rows: minmax(0, 1fr) 0;
+    }
+    .focus .timeline {
+      display: none;
+    }
+    .upper {
+      display: flex;
+      min-height: 0;
+    }
+    article {
+      flex: 0 0 38%;
+      min-width: 0;
+      background: #171b20;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--edge);
+    }
+    article textarea {
+      resize: none;
+      background: none;
+      border: 0;
+      flex: 1;
+      outline-offset: -2px;
+      line-height: 1.8;
+      white-space: pre;
+      tab-size: 4;
+      padding: 16px;
+      color: #c0ddee;
+      font: 14px/1.85 monospace;
+    }
+    .player {
+      flex: 1;
+      display: grid;
+      grid-template-rows: 38px minmax(0, 1fr) 50px;
+      min-width: 0;
+      background: #0c0e11;
+    }
+    .bar {
+      justify-content: space-between;
+      border-bottom: 1px solid var(--edge);
+      padding: 0 15px;
+      min-height: 38px;
+      font-size: 13px;
+      background: #171a1e;
+    }
+    .bar button {
+      padding: 3px 8px;
+      font-size: 12px;
+    }
+    .stage {
+      display: grid;
+      place-items: center;
+      container-type: size;
+      overflow: hidden;
+    }
+    .picture {
+      width: min(100cqw, 177.777cqh);
+      aspect-ratio: 16/9;
+      position: relative;
+      overflow: hidden;
+      container-type: inline-size;
+      background: linear-gradient(
+        170deg,
+        #17234d 0%,
+        #415e90 35%,
+        #a884aa 54%,
+        #ffbe96 64%,
+        #293864 65%,
+        #172140 100%
+      );
+    }
+    svg {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+    }
+    .lyric {
+      position: absolute;
+      bottom: 12%;
+      width: 100%;
+      text-align: center;
+      font-size: 5.1cqw;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      color: #fff;
+      filter: drop-shadow(0 0.25cqw 0.15cqw #0c1733);
+      white-space: nowrap;
+    }
+    .lyric span {
+      background: linear-gradient(90deg, var(--ink) var(--p), white var(--p));
+      background-clip: text;
+      color: transparent;
+    }
+    #pin {
+      position: absolute;
+      left: 72%;
+      top: 62%;
+      background: var(--gold);
+      color: #292119;
+      width: 24px;
+      line-height: 24px;
+      border-radius: 50%;
+      text-align: center;
+      font-weight: 700;
+    }
+    .tools {
+      justify-content: space-between;
+      padding: 0 14px;
+      border-block: 1px solid var(--edge);
+      background: var(--panel);
+    }
+    .tools button {
+      padding: 5px 9px;
+    }
+    #clock,
+    .mono,
+    time {
+      font:
+        12px ui-monospace,
+        monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    #play {
+      background: var(--green);
+      color: #10231e;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      padding: 0;
+    }
+    .timeline {
+      background: #15181c;
+      display: grid;
+      grid-template-columns: 80px 1fr;
+      padding: 0 16px 10px 0;
+      grid-template-rows: 26px 1fr 32px 26px;
+      gap: 5px 0;
+      min-height: 0;
+      user-select: none;
+    }
+    .key {
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .track {
+      position: relative;
+      grid-column: 2;
+      grid-row: 1/-1;
+      display: grid;
+      grid-template-rows: subgrid;
+      cursor: crosshair;
+      overflow: hidden;
+      touch-action: none;
+    }
+    .ruler,
+    .lines,
+    .wave,
+    .marks {
+      display: flex;
+      min-width: 0;
+      align-items: center;
+    }
+    .ruler {
+      font: 11px monospace;
+      color: var(--muted);
+    }
+    .ruler span {
+      flex: 1;
+      border-left: 1px solid #484d55;
+      padding-left: 6px;
+    }
+    .wave {
+      gap: 1px;
+      background: #182f32;
+    }
+    .wave i {
+      background: #60bbaa;
+      flex: 1;
+      opacity: 0.82;
+    }
+    .lines button {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      font-size: 12px;
+      background: #293446;
+      color: #b6cee8;
+      border-radius: 4px;
+      text-overflow: ellipsis;
+      margin-right: 3px;
+      text-align: left;
+    }
+    .lines button[aria-pressed="true"] {
+      color: #ccfff1;
+      background: #244a44;
+      border: 1px solid #508679;
+    }
+    .marks {
+      position: relative;
+      border-block: 1px solid #2b3038;
+    }
+    .marks button {
+      position: absolute;
+      padding: 0 6px;
+      color: var(--gold);
+      font: 12px monospace;
+    }
+    #head {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: #fff;
+      pointer-events: none;
+    }
+    #head:before {
+      content: "";
+      position: absolute;
+      left: -5px;
+      border: 6px solid transparent;
+      border-top: 8px solid #fff;
+    }
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--edge);
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    aside .bar {
+      min-height: 44px;
+    }
+    .pad {
+      padding: 16px;
+      border-bottom: 1px solid var(--edge);
+    }
+    h3 {
+      font-size: 13px;
+      font-weight: 600;
+      margin: 0 0 14px;
+    }
+    .item {
+      justify-content: space-between;
+      margin: 14px 0;
+      color: #c8cdd5;
+      font-size: 13px;
+    }
+    .item input[type="range"] {
+      flex: 1;
+      min-width: 0;
+      max-width: 52%;
+    }
+    .item output {
+      font: 12px monospace;
+      color: #eee;
+    }
+    input[type="color"] {
+      width: 32px;
+      height: 25px;
+      padding: 0;
+      background: none;
+      border: 0;
+    }
+    .box {
+      border: 1px solid #383c44;
+      background: #121519;
+      padding: 7px 10px;
+      border-radius: 6px;
+    }
+    .lead {
+      background: var(--green);
+      color: #142920;
+      font-weight: 600;
+    }
+    .lead:hover {
+      background: #aff7e4;
+      color: #152d25;
+    }
+    #comments {
+      flex: 1;
+      overflow: auto;
+      min-height: 88px;
+    }
+    .comment {
+      width: 100%;
+      text-align: left;
+      border-bottom: 1px solid var(--edge);
+      border-radius: 0;
+      padding: 16px;
+      white-space: normal;
+      line-height: 1.75;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    .comment time {
+      display: block;
+      color: var(--gold);
+      margin-bottom: 6px;
+    }
+    #review {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      flex: 1;
+    }
+    #note {
+      width: 100%;
+      resize: vertical;
+      margin-bottom: 8px;
+    }
+    footer {
+      justify-content: space-between;
+      border-top: 1px solid var(--edge);
+      font-size: 11px;
+    }
+    @media (max-height: 760px) {
+      .center {
+        grid-template-rows: minmax(0, 1fr) 128px;
+      }
+      .player {
+        grid-template-rows: 32px minmax(0, 1fr) 44px;
+      }
+      .bar {
+        min-height: 32px;
+      }
+      .timeline,
+      .track {
+        grid-template-rows: 22px 1fr 29px 22px;
+      }
+    }
+    @media (max-width: 970px) {
+      .brand,
+      .sep,
+      header small,
+      .long {
+        display: none;
+      }
+      nav button {
+        padding: 4px 9px;
+      }
+      .tools {
+        padding: 0 6px;
+      }
+      .tools .row {
+        gap: 1px;
+      }
+      .timeline {
+        grid-template-columns: 50px 1fr;
+      }
+    }
+    @media (max-width: 790px) {
+      body {
+        grid-template-rows: 48px minmax(0, 1fr) 24px;
+      }
+      header,
+      footer {
+        padding: 0 8px;
+      }
+      header {
+        grid-template-columns: auto 1fr auto;
+        gap: 4px;
+      }
+      nav {
+        justify-self: center;
+      }
+      header .row {
+        gap: 4px;
+      }
+      header .box {
+        font-size: 11px;
+        padding: 5px;
+      }
+      .title {
+        display: none;
+      }
+      main,
+      body[data-mode="code"] main {
+        grid-template-columns: 1fr;
+        grid-template-rows: min(50dvh, 430px) 1fr;
+      }
+      body.focus main {
+        grid-template-rows: 1fr;
+      }
+      .center {
+        grid-template-rows: 1fr 74px;
+      }
+      .timeline,
+      .track {
+        grid-template-rows: 18px 24px 23px;
+        gap: 2px;
+      }
+      .wave,
+      .key:first-child,
+      .key:nth-child(2) {
+        display: none;
+      }
+      .timeline {
+        grid-template-columns: 40px 1fr;
+        padding: 0 6px 4px 0;
+      }
+      .lines button {
+        padding: 2px;
+        font-size: 10px;
+      }
+      .ruler span:nth-child(even) {
+        display: none;
+      }
+      .player {
+        grid-template-rows: 30px minmax(0, 1fr) 38px;
+      }
+      .bar {
+        min-height: 30px;
+      }
+      .tools button {
+        font-size: 12px;
+        padding: 4px;
+      }
+      .tools #play {
+        width: 26px;
+        height: 26px;
+      }
+      .tools #clock {
+        font-size: 10px;
+      }
+      .tools {
+        gap: 1px;
+      }
+      .tools .row {
+        gap: 0;
+      }
+      article {
+        position: absolute;
+        inset: calc(48px + min(50dvh, 430px)) 0 24px;
+      }
+      body.focus article {
+        display: none;
+      }
+      footer span:last-child {
+        display: none;
+      }
+      aside {
+        border-top: 1px solid var(--edge);
+      }
+      #review {
+        min-height: 310px;
+      }
+      .pad {
+        padding: 11px;
+      }
+    }
+  </style>
+  <body data-mode="style">
+    <header>
+      <div class="row">
+        <div class="mark"><i></i><i></i><i></i><i></i></div>
+        <b class="brand">Vibekara Studio</b><span class="sep"></span
+        ><span class="title">星夜</span><small>第 3 版</small>
+      </div>
+      <nav>
+        <button data-tab="style">调样式</button
+        ><button data-tab="code">写模板</button
+        ><button data-tab="review">提意见</button>
+      </nav>
+      <div class="row">
+        <small>交互原型</small><button class="box" id="focus">专注画面</button>
+      </div>
+    </header>
+    <main>
+      <div class="center">
+        <div class="upper">
+          <article>
+            <div class="bar">
+              <b>template.py</b><small>演示代码 · 只读</small>
+            </div>
+            <textarea readonly spellcheck="false" aria-label="模拟代码">
+from kara_templater import (
+    Color, Scene, Track, WipeHighlight,
+)
+
+
+def build(song):
+    lead = Track(
+        source=song,
+        font="Sarasa UI SC",
+        size=92,
+        border=3,
+        highlight=WipeHighlight(
+            color=Color.hex("#88E8CD"),
+        ),
+    )
+    return Scene().add(lead)</textarea>
+            <div class="bar">诊断 <small>原型不运行 Python</small></div>
+          </article>
+          <div class="player">
+            <div class="bar">
+              <b id="version">B　当前草稿</b>
+              <div class="row">
+                <button id="compare" class="box">切到 A · 上一版</button
+                ><small>16 ∶ 9</small>
+              </div>
+            </div>
+            <div class="stage">
+              <div class="picture">
+                <svg viewBox="0 0 960 540" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="glow">
+                      <stop stop-color="#fff2ce" stop-opacity=".52" />
+                      <stop offset="1" stop-color="#ffe2aa" stop-opacity="0" />
+                    </radialGradient>
+                    <linearGradient id="lake" x2="0" y2="1">
+                      <stop stop-color="#e2a083" />
+                      <stop offset=".3" stop-color="#5c638b" />
+                      <stop offset="1" stop-color="#172b4c" />
+                    </linearGradient>
+                  </defs>
+                  <g id="stars"></g>
+                  <circle cx="663" cy="162" r="142" fill="url(#glow)" />
+                  <circle cx="663" cy="162" r="38" fill="#fff1d1" />
+                  <path
+                    d="M0 265L86 224 122 227 184 195 270 239 325 231 374 248 418 238 523 272 585 251 630 267 775 196 829 210 908 157 960 168V350H0Z"
+                    fill="#675d80"
+                  />
+                  <path
+                    d="M0 225L72 210 183 262 272 269 323 289 404 307 473 317 511 303 602 294 664 280 753 227 808 238 895 206 960 211V365H0Z"
+                    fill="#3e4669"
+                  />
+                  <path
+                    d="M0 194L140 260 224 275 354 327 444 338 617 320 739 284 814 282 960 218V360H0Z"
+                    fill="#273453"
+                  />
+                  <rect y="340" width="960" height="200" fill="url(#lake)" />
+                  <g id="water"></g>
+                  <path
+                    d="M0 283L110 318 351 346 277 355 0 366ZM960 283L867 310 652 337 525 345 769 350 960 370Z"
+                    fill="#182842"
+                  />
+                  <path
+                    d="M0 368L125 392 208 422 315 452 491 502 594 536 663 540H0ZM960 352L863 394 765 416 694 456 519 492 453 540H960Z"
+                    fill="#101e34"
+                  />
+                  <g id="town"></g>
+                </svg>
+                <div class="lyric"><span id="line"></span></div>
+                <b id="pin" hidden>1</b>
+              </div>
+            </div>
+            <div class="tools">
+              <div class="row">
+                <button id="prev" title="上一帧">◀│</button
+                ><button id="play" aria-label="播放">▶</button
+                ><button id="next" title="下一帧">│▶</button>
+              </div>
+              <span id="clock"></span>
+              <div class="row">
+                <button id="loop">循环这句</button
+                ><button class="box" id="capture">
+                  截帧 <span class="long">S</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="timeline">
+          <div class="key">时间</div>
+          <div class="key">原唱</div>
+          <div class="key">歌词</div>
+          <div class="key">意见</div>
+          <div class="track" id="track">
+            <div class="ruler" id="ruler"></div>
+            <div class="wave" id="wave"></div>
+            <div class="lines" id="lines"></div>
+            <div class="marks" id="marks"></div>
+            <div id="head"></div>
+          </div>
+        </div>
+      </div>
+      <aside>
+        <section id="style">
+          <div class="bar"><b>样式</b><small>作用于整首 · B</small></div>
+          <div class="pad">
+            <h3>当前歌词</h3>
+            <span id="selected"></span>
+            <div class="sub" id="interval"></div>
+          </div>
+          <div class="pad">
+            <h3>主唱文字</h3>
+            <div class="item">
+              <span>字体</span><span class="box">系统字体 · 示意</span>
+            </div>
+            <label class="item"
+              >字号<input
+                id="size"
+                type="range"
+                min="60"
+                max="130"
+                value="92" /><output id="sz"></output
+            ></label>
+            <label class="item"
+              >字距<input
+                id="spacing"
+                type="range"
+                min="0"
+                max="18"
+                value="7" /><output id="sp"></output
+            ></label>
+          </div>
+          <div class="pad">
+            <h3>逐字扫色</h3>
+            <label class="item"
+              >已唱色
+              <div class="row">
+                <code id="hex"></code
+                ><input type="color" id="color" value="#88e8cd" /></div
+            ></label>
+            <div class="item">方向<span>从左到右</span></div>
+          </div>
+          <div class="pad sub">
+            点击歌词切换循环范围。调参时自动回到 B，A 保留上版样式。
+          </div>
+        </section>
+        <section id="review" hidden>
+          <div class="bar"><b>本轮意见</b><small>仅在当前页面演示</small></div>
+          <div id="comments"></div>
+          <div class="pad">
+            <div class="row" style="margin-bottom: 10px">
+              <b id="bound"></b>
+            </div>
+            <textarea
+              id="note"
+              class="box"
+              placeholder="描述这帧要改的地方…"
+              aria-label="本帧意见"
+            ></textarea
+            ><button id="add" class="lead">加入本轮意见</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+    <footer>
+      <span id="hint">布局原型 · 模拟画面与波形 · 不提交后台</span
+      ><span>空格 播放　 S 截帧　 Esc 退出专注</span>
+    </footer>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let seed = 38;
+      const rnd = () => (seed = (48271 * seed) % 2147483647) / 2147483647;
+      function dots(id, n, draw) {
+        $(id).innerHTML = Array.from({ length: n }, draw).join("");
+      }
+      dots(
+        "stars",
+        130,
+        () =>
+          '<circle cx="' +
+          rnd() * 960 +
+          '" cy="' +
+          rnd() * 238 +
+          '" r="' +
+          (rnd() + 0.3) +
+          '" fill="#fff" opacity="' +
+          (0.25 + rnd() * 0.72) +
+          '"/>',
+      );
+      dots(
+        "water",
+        240,
+        () =>
+          '<rect x="' +
+          (480 + rnd() * 300) +
+          '" y="' +
+          (340 + rnd() * 185) +
+          '" width="' +
+          (4 + rnd() * 44) +
+          '" height="1.4" fill="#ffdfad" opacity="' +
+          (0.06 + 0.32 * rnd()) +
+          '"/>',
+      );
+      dots(
+        "town",
+        98,
+        () =>
+          '<rect x="' +
+          rnd() * 192 +
+          '" y="' +
+          (326 + rnd() * 20) +
+          '" width="' +
+          (1 + rnd() * 3) +
+          '" height="2" fill="#ffcc85"/>',
+      );
+      dots(
+        "wave",
+        360,
+        (_, i) =>
+          '<i style="height:' +
+          (6 +
+            85 *
+              (0.1 + 0.9 * rnd()) *
+              Math.abs(Math.sin(i * 0.046) * 0.6 + Math.cos(i * 0.11) * 0.4)) +
+          '%"></i>',
+      );
+      const lyrics = [
+        "遠くの灯り",
+        "夜空に光る星",
+        "風に揺れる花",
+        "朝を待ちながら",
+      ];
+      let t = 6.35,
+        A = false,
+        playing = false,
+        last = 0,
+        loop = false,
+        frame,
+        binding = null;
+      const stamp = (s) => "00:" + (36 + s).toFixed(3);
+      const part = () => Math.min(3, Math.floor(t / 4));
+      const pressed = (b, v) => b.setAttribute("aria-pressed", v);
+      function mode(m) {
+        document.body.dataset.mode = m;
+        focusView(false);
+        document
+          .querySelectorAll("[data-tab]")
+          .forEach((b) => pressed(b, b.dataset.tab === m));
+        $("review").hidden = m !== "review";
+        $("style").hidden = m !== "style";
+        if (m === "review" && !$("note").value.trim()) bind();
+      }
+      function focusView(on) {
+        document.body.classList.toggle("focus", on);
+        $("focus").textContent = on ? "退出专注" : "专注画面";
+      }
+      $("focus").onclick = () =>
+        focusView(!document.body.classList.contains("focus"));
+      document
+        .querySelectorAll("[data-tab]")
+        .forEach((b) => (b.onclick = () => mode(b.dataset.tab)));
+      function show() {
+        const i = part();
+        $("selected").textContent = $("line").textContent = lyrics[i];
+        $("interval").textContent = stamp(i * 4) + " — " + stamp(i * 4 + 4);
+        $("line").style.setProperty("--p", (t - i * 4) * 25 + "%");
+        $("head").style.left = (t / 16) * 100 + "%";
+        $("clock").textContent = stamp(t);
+        [...$("lines").children].forEach((b, j) => pressed(b, i === j));
+        $("pin").hidden =
+          !binding ||
+          Math.abs(binding.t - t) > 0.008 ||
+          binding.A !== A ||
+          document.body.dataset.mode !== "review";
+      }
+      function style() {
+        $("line").style.setProperty("--ink", A ? "#ffc576" : $("color").value);
+        $("line").parentNode.style.fontSize =
+          (A ? 4.3 : $("size").value / 18) + "cqw";
+        $("line").parentNode.style.letterSpacing =
+          (A ? 0.03 : $("spacing").value / 100) + "em";
+        $("sz").textContent = $("size").value + " px";
+        $("sp").textContent = $("spacing").value + " %";
+        $("hex").textContent = $("color").value.toUpperCase();
+        $("version").textContent = A ? "A　上一版" : "B　当前草稿";
+        $("compare").textContent = A ? "切到 B · 当前稿" : "切到 A · 上一版";
+        show();
+      }
+      for (const id of ["color", "size", "spacing"])
+        $(id).oninput = () => {
+          A = false;
+          style();
+        };
+      $("compare").onclick = () => {
+        A = !A;
+        style();
+      };
+      function pause() {
+        playing = false;
+        cancelAnimationFrame(frame);
+        $("play").textContent = "▶";
+        $("play").ariaLabel = "播放";
+      }
+      function tick(now) {
+        const i = part();
+        t += (now - last) / 1000;
+        last = now;
+        if (loop && t >= (i + 1) * 4) t = i * 4;
+        if (t >= 16) {
+          t = 0;
+          pause();
+        }
+        show();
+        if (playing) frame = requestAnimationFrame(tick);
+      }
+      $("play").onclick = () => {
+        if (playing) return pause();
+        playing = true;
+        $("play").textContent = "Ⅱ";
+        $("play").ariaLabel = "暂停";
+        last = performance.now();
+        frame = requestAnimationFrame(tick);
+      };
+      $("loop").onclick = () => {
+        loop = !loop;
+        pressed($("loop"), loop);
+      };
+      function jump(s) {
+        pause();
+        t = Math.max(0, Math.min(15.999, s));
+        show();
+      }
+      $("prev").onclick = () => jump(t - 1 / 60);
+      $("next").onclick = () => jump(t + 1 / 60);
+      dots(
+        "ruler",
+        8,
+        (_, i) => "<span>" + stamp(i * 2).slice(0, 5) + "</span>",
+      );
+      lyrics.forEach((l, i) => {
+        const b = document.createElement("button");
+        b.textContent = l;
+        b.onclick = () => jump(i * 4);
+        $("lines").append(b);
+      });
+      function scrub(e) {
+        const r = $("track").getBoundingClientRect();
+        jump(((e.clientX - r.left) * 16) / r.width);
+      }
+      $("track").onpointerdown = (e) => {
+        if (e.target.closest("button")) return;
+        $("track").setPointerCapture(e.pointerId);
+        scrub(e);
+      };
+      $("track").onpointermove = (e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) scrub(e);
+      };
+      function bind() {
+        binding = { t, A };
+        $("bound").textContent = (A ? "A" : "B") + " · " + stamp(t);
+        show();
+      }
+      $("capture").onclick = () => {
+        if ($("note").value.trim()) {
+          mode("review");
+          $("hint").textContent = "请先将当前输入加入本轮意见，再截取下一帧。";
+          return;
+        }
+        pause();
+        mode("review");
+        bind();
+        $("note").focus();
+      };
+      function comment(c, text) {
+        const b = document.createElement("button"),
+          time = document.createElement("time");
+        b.className = "comment";
+        time.textContent = (c.A ? "A" : "B") + "　" + stamp(c.t);
+        b.append(time, text);
+        b.onclick = () => {
+          A = c.A;
+          mode("review");
+          jump(c.t);
+          style();
+          if (!$("note").value.trim()) bind();
+        };
+        $("comments").append(b);
+        const mark = document.createElement("button");
+        mark.style.left = (c.t / 16) * 100 + "%";
+        mark.textContent = "◆";
+        mark.title = text;
+        mark.onclick = b.onclick;
+        $("marks").append(mark);
+      }
+      $("add").onclick = () => {
+        if (!$("note").value.trim()) return $("note").focus();
+        comment(binding, $("note").value);
+        $("note").value = "";
+        $("hint").textContent = "已加入当前页面的模拟意见，未发送。";
+        bind();
+        $("comments").lastChild.scrollIntoView({ block: "nearest" });
+      };
+      comment({ t: 2.4, A: true }, "上一版的金色和背景太接近。");
+      comment({ t: 6.35, A: false }, "保留现在的扫色，字距再收紧一点。");
+      onkeydown = (e) => {
+        if (e.key === "Escape") focusView(false);
+        if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
+        if (e.code === "Space" && e.target.tagName !== "BUTTON") {
+          $("play").click();
+          e.preventDefault();
+        }
+        if (e.code === "KeyS" && !e.metaKey && !e.ctrlKey) $("capture").click();
+      };
+      mode("style");
+      style();
+    </script>
+  </body>
+</html>

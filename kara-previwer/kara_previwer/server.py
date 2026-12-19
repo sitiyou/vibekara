@@ -395,6 +395,18 @@ class Handler(BaseHTTPRequestHandler):
                         )
                 return self.respond({"event": session.submit(data)})
             raise FileNotFoundError
+        if route == "timeline":
+            query = parse_qs(url.query)
+            version = int(query["version"][0])
+            revisions = session.state()["revisions"]
+            if not 1 <= version <= len(revisions):
+                raise ValueError("unknown revision")
+            proposal = selected(revisions[version - 1], int(query["direction"][0]))
+            if "config" not in proposal:
+                raise ValueError("fixed candidate has no NTO project")
+            return self.respond(compile_job(
+                local_config(session, proposal), worker="metadata", timeline=True
+            ))
         if route == "candidate-card":
             query = parse_qs(url.query)
             version = int(query.get("version", ["0"])[0])
@@ -484,6 +496,9 @@ class Handler(BaseHTTPRequestHandler):
                 server.warm_compiler(session, session.latest_proposal())
         else:
             raise FileNotFoundError
+        self.send_asset(path, content_type, immutable)
+
+    def send_asset(self, path, content_type=None, immutable=False):
         with path.open("rb") as f:
             length = os.fstat(f.fileno()).st_size
             header = self.headers.get("Range")

@@ -70,7 +70,8 @@ default:
             ("clean-all", "clean --all"),
         )
     )
-    return header + builds + cleanup
+    studio = '\nstudio:\n    {{invoke}}"{{python}}" "{{repo}}/scripts/studio.py" . --fps "{{fps}}" --offset-ms "{{offset}}"\n'
+    return header + studio + builds + cleanup
 
 
 def initialize(project: Path, version: str | None, fps: str, offset_ms: int,

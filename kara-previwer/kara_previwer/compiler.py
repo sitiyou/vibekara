@@ -196,6 +196,11 @@ def run(job, *, document=None):
     expected = job.get("compiler_stamp")
     if expected and expected != compiler_stamp(kara_templater.__file__):
         raise ValueError("Compiler differs from the reviewed build. Use the original compiler or review again.")
+    if job.get("timeline"):
+        from kara_previwer.timeline import nto_timeline
+
+        path, offset = timing_key(job)
+        return nto_timeline(Path(path), offset)
     recipe = load_recipe(job["script"], job["template"])
     choices = job.get("values", {})
     if job.get("describe"):

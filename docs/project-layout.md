@@ -19,6 +19,8 @@
 ├── song.nto                 # 主版本 Namioto 打轴工程
 ├── template.py              # 本曲字幕模板（可选；附属资源放 template/）
 │
+├── .studio/                 # 可选，工作台参数、保存历史、截帧意见与待检查修改
+├── fonts/                   # 可选，浏览器预览使用的工程字体
 ├── media/                   # 权威输入素材与可复用无字底片（clean 不删）
 │   ├── origin.wav           # 原唱时间零点基准（也可 .flac 等无损/音频）
 │   ├── offvocal.wav         # 对齐后的伴奏（可选）

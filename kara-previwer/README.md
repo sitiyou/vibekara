@@ -1,10 +1,10 @@
-# kara-previwer
+# kara-previwer · Studio 评审服务
 
 在实际歌曲画面上评审外部 karaoke 模板。网页以音频驱动字幕，优先使用内置的 `kara_core.wasm` 在浏览器 Web Worker 内实时编译预览，保留每轮方案、播放时间、截帧和制作人的决定。
 
-## 纯前端模板工作台
+## Vibekara Studio
 
-[独立静态页](standalone/README.md)在浏览器内执行可信 Python 模板，读取本机字体、ASS、结构化歌词或 Namioto 工程，预览并下载 Hook。无需创建评审会话。多人反馈、方案版本和采用快照仍使用下文的评审服务。
+[Studio](../studio/README.md) 提供浏览器编辑和本地评审两个入口。会话链接直接打开本地评审工作区，意见、批注和采用仍提交给本服务。用静态版制作的 NTO 工程可[导入为新方案](../studio/README.md#将浏览器工程交给后台)。
 
 ## 启动
 
@@ -231,8 +231,6 @@ WebGL 与原生回退共用控制栏和音频时钟。
 
 用装有 `pytest` 的开发解释器，在 `kara-previwer/` 目录运行
 `python -m pytest`。测试覆盖方案、反馈、快照、分段和导出。
-运行 `node --test tests/*.test.mjs` 验证播放时钟、预览分辨率、暂停定位、播放预取及切换场景后的字体缓存。
-
-前端需要 Node.js 20.19+（20.x）或 22.12+。从 `kara-previwer/` 运行
-`npm ci` 和 `npm run build`，将结果写入 `kara_previwer/web/`。
-发布源码改动时同步检查提交的静态产物。
+前端源码、Node 测试和依赖锁位于 [studio/](../studio/README.md#构建与检查)。从 vibekara 根目录运行
+`npm --prefix studio ci`、`npm --prefix studio run build` 和 `npm --prefix studio test`。
+发布时同步提交 `kara_previwer/web/` 中的本地版产物。

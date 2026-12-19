@@ -45,6 +45,10 @@
 
 ---
 
+## 打开已有歌曲工程
+
+按 [Studio 构建与使用说明](studio/README.md)准备工作台后，可在带新版 justfile 的歌曲目录运行 `just studio`，直接预览、编辑、保存模板和提交批注。已有目录也可从仓库运行 `.venv/bin/python scripts/studio.py <歌曲目录>`。
+
 ## 工作流与组件
 
 ```mermaid
@@ -61,7 +65,7 @@ flowchart LR
 | **1. 素材与对齐** | 核对录音版本、校准音画起点、按需分离人声与伴奏 | `PyMSS` · [媒体准备](docs/media.md) |
 | **2. 歌词打轴** | 节拍对齐、读音与分轨标注，保存可编辑工程（`.nto`） | [Namioto](https://github.com/sitiyou/namioto) |
 | **3. 作品解构** | 考证出处与剧情，分媒介分析旋律、歌词与分镜，梳理情绪轨迹与母题 | [作品解构](docs/song-analysis.md) |
-| **4. 样式评审** | 基于解构简报设计字样与特效，浏览器 Wasm 实时预览、调参与批注 | [特效设计](docs/effect-design.md) · [kara-previwer](kara-previwer/README.md) · [首轮评审](docs/first-review.md) |
+| **4. 样式评审** | 基于解构简报设计字样与特效，浏览器 Wasm 实时预览、调参与批注 | [特效设计](docs/effect-design.md) · [Studio](studio/README.md) · [kara-previwer](kara-previwer/README.md) · [首轮评审](docs/first-review.md) |
 | **5. 导出成片** | 编译独立着色器并渲染 1080p60 原唱 / 伴奏视频 | [kara-templater](https://github.com/sitiyou/python-kara-templater) · [投稿指南](docs/publishing.md) |
 
 Agent 在歌曲目录的 `production.md` 记录已完成阶段，新建歌曲工程遵循[项目布局规范](docs/project-layout.md)（含跨平台 `justfile` 构建入口），便于续作。本机素材库、字体习惯与模板收藏可保存在[本地偏好](docs/preferences.md)。

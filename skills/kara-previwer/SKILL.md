@@ -24,6 +24,8 @@ description: 在浏览器交给用户审核首次制作或修改的 karaoke 字�
 
 ## 发布、反馈与采用
 
+会话链接直接打开 [Vibekara Studio](../../studio/README.md#在本地评审)。评审意见由后台保存并交给绑定的外部 Agent。用户提供静态版工程时，先[导入到新目录](../../studio/README.md#将浏览器工程交给后台)，检查模板来源、歌词、字体和媒体后再发布可信方案。
+
 用 Python 直接运行[评审脚本](../../kara-previwer/README.md#for-ai-agents)。用相同的 root 和 port 启动 `serve.py` 和 `create_session.py`，再用 `publish.py SESSION proposal.json --base 0` 发布。在 agy 里从歌曲项目目录用脚本的绝对路径创建会话。打开会话验证画面、音频和字幕后，发给用户会话链接及起播位置。确认创建结果里的 `codex_thread` 或 `agy_conversation`，保留评审服务供用户提交。已绑定时，服务会在收到网页提交后续接原线程。需要补接或手动恢复时，见[会话事件说明](../../kara-previwer/README.md#事件恢复与构建)。
 
 - 按通知中的事件 ID 和 token 处理本次反馈。通知只有摘要时，用 `wait_for_events.py SESSION --after CURSOR --timeout 0` 从上次已处理的 ID 读取，或用 `pending_events.py` 读取待处理提交（含所选方向、当前参数值、截帧批注与文字意见）。用 `claim_feedback.py SESSION TOKEN` 标记处理中，再用 `revise.py SESSION patch.json --base BASE --feedback TOKEN` 发布修订。优先用事件的 `base`，早期事件只有 `version`。修改模板脚本时，在 patch 中填指向新脚本的 `manifest`。修订继承反馈提交的有效选值。如要用新默认值覆盖继承值，将本轮改动的字段填入 patch 的 `values`。

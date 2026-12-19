@@ -317,9 +317,9 @@ def register(registry):
             assert scene_reply["hook"].startswith("cache/")
 
             # Verify Node.js can fetch from HTTP server, run wrapper.mjs + kara_core.wasm,
-            # and unpack with frontend/wasm-compiler.js's unpackResources().
+            # and unpack with studio/src/wasm-compiler.js's unpackResources().
             frontend_helper = (
-                Path(__file__).resolve().parents[1] / "frontend" / "wasm-compiler.js"
+                Path(__file__).resolve().parents[2] / "studio" / "src" / "wasm-compiler.js"
             )
             check_mjs = tmp_path / "e2e_wasm.mjs"
             check_mjs.write_text(
