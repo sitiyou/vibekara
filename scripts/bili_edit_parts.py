@@ -164,7 +164,10 @@ def retry_delay(exc, error, attempt):
         return None
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None) or error.detail.get("http_status")
-    if status is not None and status not in (408, 429, 500, 502, 503, 504):
+    if status == 406:
+        if error.code != "rate_limited":
+            return None
+    elif status is not None and status not in (408, 429, 500, 502, 503, 504):
         return None
     if error.code == "api_error" and not status:
         return None
@@ -190,10 +193,11 @@ async def with_backoff(operation, *args):
             delay = retry_delay(exc, error, attempt)
             if delay is None:
                 raise
-            print(
-                f"{error.code}, {delay}s until retry {attempt + 1}/{MAX_RETRIES}",
-                file=sys.stderr,
-            )
+            if error.code != "rate_limited":
+                print(
+                    f"{error.code}, {delay}s until retry {attempt + 1}/{MAX_RETRIES}",
+                    file=sys.stderr,
+                )
             await asyncio.sleep(delay)
 
 
@@ -202,7 +206,21 @@ async def check_edit_limit():
 
 
 async def transfer(cred, file, line):
-    await _preflight(cred, file)
+    try:
+        await _preflight(cred, file)
+    except BiliError as error:
+        # bili-cli also labels this upload cooldown as a verification challenge.
+        message = error.message.removeprefix("B 站拒绝了上传：").strip()
+        if (
+            error.code in {"captcha_required", "risk_control"}
+            and error.detail.get("http_status") == 406
+            and str(error.detail.get("bili_code")) == "601"
+            and re.fullmatch(
+                r"您上传视频过快[，,]请您稍作休息后再继续[。！!]?", message
+            )
+        ):
+            raise BiliError("rate_limited", message, detail=error.detail) from error
+        raise
     return await _upload_file(cred, file, line)
 
 

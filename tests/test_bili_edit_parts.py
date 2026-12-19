@@ -12,6 +12,14 @@ import httpx
 from scripts import bili_edit_parts as edit
 
 
+def upload_cooldown(code="captcha_required", **detail):
+    return edit.BiliError(
+        code,
+        "B 站拒绝了上传：您上传视频过快，请您稍作休息后再继续",
+        detail={"bili_code": 601, "http_status": 406, **detail},
+    )
+
+
 def archive(parts, description="original"):
     return {
         "archive": {
@@ -268,6 +276,69 @@ class EditPartsTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(sleep.await_args_list, [call(60), call(2), call(4)])
         self.write.assert_called_once()
+
+    async def test_upload_cooldown_retries_only_current_preflight_silently(self):
+        self.read.side_effect = [self.before, self.before, self.after]
+        self.preflight.side_effect = [
+            None,
+            None,
+            upload_cooldown(),
+            upload_cooldown("risk_control"),
+            upload_cooldown(retry_after=300),
+            None,
+        ]
+        with (
+            patch.object(edit.asyncio, "sleep", new_callable=AsyncMock) as sleep,
+            patch.object(edit.sys, "stderr") as stderr,
+        ):
+            result = await edit.edit_parts(self.manifest, True, self.state, None)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(sleep.await_args_list, [call(60), call(120), call(300)])
+        stderr.write.assert_not_called()
+        self.assertEqual(
+            [c.args[1].name for c in self.preflight.await_args_list],
+            ["on.mp4", "off.mp4"] + ["pitch.mp4"] * 4,
+        )
+        self.assertEqual(
+            [c.args[1].name for c in self.upload.await_args_list],
+            ["on.mp4", "off.mp4", "pitch.mp4"],
+        )
+        self.write.assert_called_once()
+
+    async def test_exhausted_cooldown_preserves_receipts_and_reports_rate_limit(self):
+        self.read.return_value = self.before
+        self.preflight.side_effect = [None] + [upload_cooldown() for _ in range(4)]
+        with (
+            patch.object(edit.asyncio, "sleep", new_callable=AsyncMock) as sleep,
+            self.assertRaises(edit.BiliError) as raised,
+        ):
+            await edit.edit_parts(self.manifest, True, self.state, None)
+        self.assertEqual(raised.exception.code, "rate_limited")
+        self.assertEqual(sleep.await_args_list, [call(60), call(120), call(240)])
+        state = json.loads(self.state.read_text())
+        self.assertEqual(list(state["uploads"]), ["1"])
+        self.assertFalse(state["submit_attempted"])
+        self.write.assert_not_called()
+
+    async def test_verification_and_unrelated_refusals_still_stop_immediately(self):
+        self.read.return_value = self.before
+        with patch.object(edit.asyncio, "sleep", new_callable=AsyncMock) as sleep:
+            for error in (
+                edit.BiliError(
+                    "captcha_required",
+                    "B 站拒绝了上传：您上传视频过快，请先完成验证",
+                    detail={"bili_code": 601, "http_status": 406},
+                ),
+                upload_cooldown(http_status=412),
+                upload_cooldown(bili_code=602),
+            ):
+                self.preflight.side_effect = error
+                with self.assertRaises(edit.BiliError) as raised:
+                    await edit.edit_parts(self.manifest, True, self.state, None)
+                self.assertIs(raised.exception, error)
+        sleep.assert_not_awaited()
+        self.upload.assert_not_awaited()
+        self.write.assert_not_called()
 
     async def test_missing_edit_response_only_rechecks_on_resume(self):
         self.read.side_effect = [self.before, self.before, self.after, self.after]
