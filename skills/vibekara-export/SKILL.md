@@ -82,4 +82,6 @@ ffmpeg -n -init_hw_device vulkan=vk -filter_hw_device vk -i aligned.mp4 -i origi
 
 续作时逐项检查本次要求的产物。采用快照可以重建 Hook，成片仍需核验。只为缺失或失效的产物继续构建。用 `just verify`（或 `ffprobe`）核对视频实际帧率、分辨率、音画时长，抽查采用帧对应的原曲时间和结尾。生成的临时 Hook、样张和其他验收缓存写入 `build/cache/`。在 `dist/` 保存当前有效成片、`SHA256SUMS` 和需独立交付的 Hook，投稿素材与清单放 `publish/`。把验收后的文件、规格和构建命令写入 `production.md` 的交付段。
 
+全部目标验收通过后，按[验收后清理](../../docs/project-layout.md#验收后清理)清除历史版本的中间产物和旧成片，包括缓存目录之外的旧试片和重复输出。保留仍在使用的各版及其重建输入。清理后重新生成并核对 `dist/SHA256SUMS`，记录清理范围和保留原因。不要用 `just clean-all` 收尾，它会连当前成片一起删除。
+
 需要音高可视化时，见[音高轨](../../docs/media.md#音高轨)。
